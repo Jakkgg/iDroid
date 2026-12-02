@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#141414">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>iDroid</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#141414;font-family:"Trebuchet MS",system-ui,sans-serif;touch-action:manipulation}
+body{min-height:100vh;display:flex;justify-content:center;padding:14px 10px 30px}
+#dev{width:100%;max-width:380px;border-radius:26px;padding:16px 16px 28px;height:fit-content;
+  background:linear-gradient(155deg,#efe4c8,#cdbd93 55%,#b8a67a);
+  box-shadow:0 20px 50px #000a,inset 0 2px 0 #fff8,inset 0 -3px 6px #0004}
+.brand{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.brand b{font-size:30px;letter-spacing:3px;color:#2b2b2b;font-weight:900}
+.brand small{font-size:9px;letter-spacing:1.5px;color:#5a4e33}
+.cassette{position:relative;height:92px;border-radius:10px;margin-bottom:12px;
+  background:linear-gradient(#6d1f14,#8f3524);border:3px solid #e9ddc0;
+  box-shadow:inset 0 3px 10px #000a;display:flex;align-items:center;justify-content:space-around}
+.cassette:after{content:"";position:absolute;left:14%;right:14%;bottom:10px;height:3px;background:#2a1008;border-radius:2px}
+.cassette .label{position:absolute;left:50%;top:6px;transform:translateX(-50%);width:50%;background:#f3ecd7;
+  border-radius:4px;font-size:10px;text-align:center;padding:3px 4px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;color:#222;font-weight:bold}
+.reel{width:44px;height:44px;border-radius:50%;margin-top:20px;border:5px solid #111;
+  background:radial-gradient(circle,#111 0 24%,transparent 25%),repeating-conic-gradient(#ddd 0 25deg,#2a2a2a 25deg 60deg);
+  animation:spin 2.2s linear infinite;animation-play-state:paused}
+.playing .reel{animation-play-state:running}
+@keyframes spin{to{transform:rotate(360deg)}}
+.lcd{position:relative;height:250px;display:flex;flex-direction:column;overflow:hidden;border-radius:10px;
+  background:#c4cfae;border:4px solid #6b6244;box-shadow:inset 0 2px 8px #0006;color:#1e2814;font-family:"Courier New",monospace}
+.lcd:before{content:"";position:absolute;inset:0;pointer-events:none;z-index:3;
+  background:repeating-linear-gradient(0deg,#0000 0 2px,#0000000d 2px 3px)}
+.bar{flex:none;display:flex;justify-content:space-between;padding:4px 8px;font-weight:bold;font-size:13px;
+  border-bottom:2px solid #1e2814;background:#b3bf9b}
+#screen{flex:1;overflow-y:auto;position:relative;-webkit-overflow-scrolling:touch}
+.row{display:flex;align-items:center;gap:8px;padding:7px 8px;font-size:14px;border-bottom:1px solid #1e281422;cursor:pointer}
+.row.sel{background:#1e2814;color:#c4cfae}
+.row .tx{flex:1;min-width:0}
+.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .s{font-size:11px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row img{width:30px;height:30px;object-fit:cover;border:1px solid #1e2814;flex:none;filter:grayscale(.6) contrast(1.1)}
+.row .x{padding:2px 6px;font-size:16px}
+.msg{padding:18px 12px;font-size:13px;text-align:center;opacity:.8;line-height:1.4}
+.q{width:100%;border:0;border-bottom:2px solid #1e2814;background:#d3dcc0;font:inherit;font-size:15px;padding:9px 8px;outline:none;color:inherit;border-radius:0}
+.now{padding:10px;text-align:center}
+.art{width:104px;height:104px;margin:0 auto 8px;border:2px solid #1e2814;display:flex;align-items:center;justify-content:center;font-size:44px;background:#b3bf9b;overflow:hidden}
+.art img{width:100%;height:100%;object-fit:cover;filter:grayscale(.6) contrast(1.1)}
+.nt{font-weight:bold;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.na{font-size:12px;opacity:.75;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb{height:12px;border:2px solid #1e2814;cursor:pointer}
+.pb i{display:block;height:100%;width:0;background:#1e2814}
+.tm{display:flex;justify-content:space-between;font-size:11px;margin-top:3px}
+.flags{font-size:11px;margin-top:6px;min-height:14px;letter-spacing:1px}
+#toast{position:absolute;left:8px;right:8px;bottom:8px;z-index:4;background:#1e2814;color:#c4cfae;font-size:12px;
+  padding:6px 8px;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
+.quick{display:flex;gap:8px;margin:12px 0 6px}
+.quick button{flex:1;border:0;border-radius:14px;padding:10px 0;font-size:14px;font-weight:bold;color:#444;cursor:pointer;
+  background:linear-gradient(#f4f4f4,#cfcfcf);box-shadow:0 2px 3px #0005,inset 0 1px 0 #fff}
+.quick button.on{background:linear-gradient(#ff9a5a,#e0622a);color:#fff}
+.wheel{position:relative;width:236px;height:236px;margin:12px auto 0;border-radius:50%;touch-action:none;user-select:none;-webkit-user-select:none;
+  background:radial-gradient(circle at 35% 30%,#fff,#dcdcdc 60%,#bdbdbd);box-shadow:0 4px 10px #0006,inset 0 -3px 6px #0003}
+.wbtn{position:absolute;width:64px;height:48px;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:bold;color:#555;background:none;border:0;cursor:pointer;user-select:none;-webkit-user-select:none}
+.wbtn.m{top:8px;left:86px}.wbtn.l{left:4px;top:94px}.wbtn.r{right:4px;top:94px}.wbtn.p{bottom:8px;left:86px}
+.center{position:absolute;left:78px;top:78px;width:80px;height:80px;border-radius:50%;border:0;cursor:pointer;font-size:22px;color:#c0392b;
+  background:radial-gradient(circle at 35% 30%,#fafafa,#cfcfcf);box-shadow:inset 0 2px 4px #fff,0 1px 4px #0006,0 0 0 3px #e0622a55}
+.foot{text-align:center;font-size:10px;letter-spacing:2px;color:#5a4e33;margin-top:14px}
+</style>
+</head>
+<body>
+<div id="dev">
+  <div class="brand"><b>iDroid</b><small>STEREO CASSETTE PLAYER</small></div>
+  <div class="cassette"><div class="reel"></div><div class="label" id="cl">iDroid</div><div class="reel"></div></div>
+  <div class="lcd">
+    <div class="bar"><span id="ttl">iDroid</span><span id="st">❚❚ ▮▮▮</span></div>
+    <div id="screen"></div>
+    <div id="toast"></div>
+  </div>
+  <div class="quick">
+    <button id="bLike" title="Me gusta">♥</button>
+    <button id="bAdd" title="Agregar a playlist">＋</button>
+    <button id="bShuf" title="Aleatorio">⤮</button>
+    <button id="bRep" title="Repetir">⟳</button>
+  </div>
+  <div class="wheel" id="wheel">
+    <button class="wbtn m" id="wMenu">MENU</button>
+    <button class="wbtn l" id="wPrev">◀◀</button>
+    <button class="wbtn r" id="wNext">▶▶</button>
+    <button class="wbtn p" id="wPlay">▶❚❚</button>
+    <button class="center" id="wOk">●</button>
+  </div>
+  <div class="foot">THE ONE AND ONLY</div>
+</div>
+<input type="file" id="fi" accept="audio/*" multiple hidden>
+<audio id="audio" preload="auto"></audio>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+/* ---------- Estado ---------- */
+const prefs = LS.get('idroid_prefs', {});
+const S = {
+  likes: LS.get('idroid_likes', {}),
+  playlists: LS.get('idroid_pl', {}),
+  local: LS.get('idroid_local', []),
+  shuffle: !!prefs.shuffle,
+  repeat: prefs.repeat || 'off',
+  queue: [], qi: -1,
+  stack: [{ v: 'home', sel: 0 }],
+  results: [], trend: null, q: '', loading: false, err: ''
+};
+const saveAll = () => {
+  LS.set('idroid_likes', S.likes);
+  LS.set('idroid_pl', S.playlists);
+  LS.set('idroid_local', S.local);
+  LS.set('idroid_prefs', { shuffle: S.shuffle, repeat: S.repeat });
+};
+const F = () => S.stack[S.stack.length - 1];
+
+/* ---------- IndexedDB (archivos locales) ---------- */
+const idb = new Promise((res, rej) => {
+  try {
+    const r = indexedDB.open('idroid', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('f');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  } catch (e) { rej(e); }
+});
+const idbOp = async (mode, fn) => {
+  const db = await idb;
+  return new Promise((res, rej) => {
+    const tx = db.transaction('f', mode);
+    const req = fn(tx.objectStore('f'));
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = () => rej(tx.error);
+  });
+};
+const idbPut = (k, v) => idbOp('readwrite', s => s.put(v, k));
+const idbGet = k => idbOp('readonly', s => s.get(k));
+const idbDel = k => idbOp('readwrite', s => s.delete(k));
+
+/* ---------- API de música (Audius: gratis, artistas independientes) ---------- */
+const API = 'https://api.audius.co/v1';
+const APP = 'app_name=iDroid';
+async function api(path) {
+  const r = await fetch(`${API}${path}${path.includes('?') ? '&' : '?'}${APP}`);
+  if (!r.ok) throw new Error(r.status);
+  return (await r.json()).data;
+}
+const mapTrack = t => ({
+  id: 'a_' + t.id, aid: t.id, title: t.title || 'Sin título',
+  artist: (t.user && t.user.name) || '',
+  art: (t.artwork && (t.artwork['480x480'] || t.artwork['150x150'])) || '',
+  source: 'audius', ok: t.is_streamable !== false
+});
+
+/* ---------- Reproductor ---------- */
+const audio = $('#audio');
+let curUrl = null, playToken = 0;
+
+async function srcOf(t) {
+  if (t.source === 'local') {
+    const blob = await idbGet(t.id);
+    if (!blob) return null;
+    return (curUrl = URL.createObjectURL(blob));
+  }
+  return `${API}/tracks/${t.aid}/stream?${APP}`;
+}
+async function playIndex(i) {
+  const t = S.queue[i];
+  if (!t) return;
+  S.qi = i;
+  const token = ++playToken;
+  if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = null; }
+  let src;
+  try { src = await srcOf(t); } catch { src = null; }
+  if (token !== playToken) return;
+  if (!src) { toast('Archivo no encontrado'); return; }
+  audio.src = src;
+  $('#cl').textContent = t.title;
+  try { await audio.play(); } catch { toast('No se pudo reproducir'); }
+  updateMedia(t);
+  render();
+}
+function playList(list, i) { S.queue = list.slice(); playIndex(i); }
+function togglePlay() {
+  if (!audio.src) { if (S.queue.length) playIndex(Math.max(S.qi, 0)); else toast('Elegí una canción'); return; }
+  audio.paused ? audio.play().catch(() => {}) : audio.pause();
+}
+function next(auto) {
+  const n = S.queue.length; if (!n) return;
+  if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
+  let i;
+  if (S.shuffle && n > 1) { do { i = Math.floor(Math.random() * n); } while (i === S.qi); }
+  else {
+    i = S.qi + 1;
+    if (i >= n) { if (S.repeat === 'all' || !auto) i = 0; else { audio.pause(); return; } }
+  }
+  playIndex(i);
+}
+function prev() {
+  if (!S.queue.length) return;
+  if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+  let i = S.qi - 1; if (i < 0) i = S.queue.length - 1;
+  playIndex(i);
+}
+function seek(s) {
+  if (!audio.src) return;
+  const max = isFinite(audio.duration) ? audio.duration : 1e9;
+  audio.currentTime = Math.max(0, Math.min(max, audio.currentTime + s));
+}
+audio.addEventListener('ended', () => next(true));
+audio.addEventListener('error', () => { if (audio.src) { toast('Error al reproducir, salto…'); setTimeout(() => next(true), 800); } });
+audio.addEventListener('timeupdate', paintProgress);
+audio.addEventListener('loadedmetadata', paintProgress);
+['play', 'pause'].forEach(ev => audio.addEventListener(ev, () => {
+  $('#st').textContent = (audio.paused ? '❚❚' : '▶') + ' ▮▮▮';
+  $('#dev').classList.toggle('playing', !audio.paused);
+}));
+
+const fmt = s => !isFinite(s) ? '0:00' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+function paintProgress() {
+  const pf = $('#pf'); if (!pf) return;
+  const d = audio.duration;
+  pf.style.width = (isFinite(d) && d > 0 ? (audio.currentTime / d) * 100 : 0) + '%';
+  $('#tc').textContent = fmt(audio.currentTime);
+  $('#td').textContent = fmt(d);
+}
+function updateMedia(t) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: t.title, artist: t.artist,
+    artwork: t.art ? [{ src: t.art, sizes: '480x480' }] : []
+  });
+}
+if ('mediaSession' in navigator) {
+  const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  h('play', () => audio.play()); h('pause', () => audio.pause());
+  h('previoustrack', prev); h('nexttrack', () => next(false));
+  h('seekbackward', () => seek(-10)); h('seekforward', () => seek(10));
+}
+
+/* ---------- Acciones ---------- */
+let tt;
+function toast(m) {
+  const el = $('#toast'); el.textContent = m; el.style.opacity = 1;
+  clearTimeout(tt); tt = setTimeout(() => el.style.opacity = 0, 1800);
+}
+let items = [];
+const target = () => { const it = items[F().sel]; return (it && it.track) || S.queue[S.qi] || null; };
+function toggleLike(t) {
+  if (!t) return toast('Nada para marcar');
+  if (S.likes[t.id]) { delete S.likes[t.id]; toast('♥ Quitado de Me gusta'); }
+  else { S.likes[t.id] = t; toast('♥ Agregado a Me gusta'); }
+  saveAll(); render();
+}
+function go(v, extra = {}) {
+  S.stack.push({ v, sel: 0, ...extra });
+  if (v === 'trend' && !S.trend) loadTrend();
+  render();
+}
+function back() {
+  if (S.stack.length > 1) { S.stack.pop(); render(); }
+  else if (S.queue.length) go('now');
+}
+function cycleRepeat() {
+  S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat];
+  saveAll(); render();
+  toast('Repetir: ' + { off: 'no', all: 'todo', one: 'una' }[S.repeat]);
+}
+function toggleShuffle() {
+  S.shuffle = !S.shuffle; saveAll(); render();
+  toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no'));
+}
+async function loadTrend() {
+  S.loading = true; S.err = ''; render();
+  try { S.trend = (await api('/tracks/trending?limit=30')).map(mapTrack).filter(t => t.ok); }
+  catch { S.err = 'Sin conexión o servicio caído'; }
+  S.loading = false; render();
+}
+async function doSearch() {
+  const q = S.q.trim(); if (!q) return;
+  S.loading = true; S.err = ''; render();
+  try { S.results = (await api(`/tracks/search?query=${encodeURIComponent(q)}&limit=30`)).map(mapTrack).filter(t => t.ok); }
+  catch { S.err = 'Sin conexión o servicio caído'; S.results = []; }
+  S.loading = false; F().sel = 0; render();
+  if (!S.results.length && !S.err) toast('Sin resultados');
+}
+function newPlaylist() {
+  const n = (prompt('Nombre de la playlist:') || '').trim();
+  if (!n) return null;
+  if (!S.playlists[n]) S.playlists[n] = [];
+  saveAll(); return n;
+}
+function addToPlaylist(name, t) {
+  const l = S.playlists[name];
+  if (l.some(x => x.id === t.id)) { toast('Ya estaba en ' + name); return; }
+  l.push(t); saveAll(); toast('Agregada a ' + name);
+}
+function removeLocal(t) {
+  S.local = S.local.filter(x => x.id !== t.id);
+  delete S.likes[t.id];
+  Object.keys(S.playlists).forEach(n => S.playlists[n] = S.playlists[n].filter(x => x.id !== t.id));
+  idbDel(t.id).catch(() => {});
+  saveAll(); render();
+}
+$('#fi').onchange = async e => {
+  let n = 0;
+  for (const f of e.target.files) {
+    const id = 'l_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    try { await idbPut(id, f); } catch { toast('No se pudo guardar'); continue; }
+    S.local.push({ id, title: f.name.replace(/\.[^.]+$/, ''), artist: 'Mi teléfono', art: '', source: 'local' });
+    n++;
+  }
+  e.target.value = ''; saveAll();
+  if (n) toast(n + ' canción(es) agregada(s)');
+  render();
+};
+
+/* ---------- Pantallas ---------- */
+const TITLES = { home: 'iDroid', now: 'Reproduciendo', search: 'Buscar', trend: 'Tendencias', likes: 'Me gusta', pls: 'Playlists', local: 'Mi música', pick: 'Agregar a…' };
+const trackItems = (list, del) => list.map((t, i) => ({
+  t: t.title, s: t.artist, art: t.art, track: t,
+  act: () => playList(list, i), del: del ? () => del(t) : null
+}));
+function buildItems(f) {
+  switch (f.v) {
+    case 'home': return [
+      S.queue.length && { t: '♪ Reproduciendo', act: () => go('now') },
+      { t: 'Buscar', act: () => go('search') },
+      { t: 'Tendencias', act: () => go('trend') },
+      { t: `♥ Me gusta (${Object.keys(S.likes).length})`, act: () => go('likes') },
+      { t: `Playlists (${Object.keys(S.playlists).length})`, act: () => go('pls') },
+      { t: 'Mi música (teléfono)', act: () => go('local') },
+      { t: 'Aleatorio: ' + (S.shuffle ? 'SÍ' : 'NO'), act: toggleShuffle },
+      { t: 'Repetir: ' + { off: 'NO', all: 'TODO', one: 'UNA' }[S.repeat], act: cycleRepeat }
+    ].filter(Boolean);
+    case 'search': return trackItems(S.results);
+    case 'trend': return trackItems(S.trend || []);
+    case 'likes': return trackItems(Object.values(S.likes).reverse(), t => { delete S.likes[t.id]; saveAll(); render(); });
+    case 'pls': return [
+      { t: '＋ Nueva playlist', act: () => { newPlaylist(); render(); } },
+      ...Object.keys(S.playlists).map(n => ({
+        t: n, s: S.playlists[n].length + ' canciones',
+        act: () => go('pl', { name: n }),
+        del: () => { if (confirm('¿Borrar la playlist "' + n + '"?')) { delete S.playlists[n]; saveAll(); render(); } }
+      }))
+    ];
+    case 'pl': return trackItems(S.playlists[f.name] || [], t => {
+      S.playlists[f.name] = S.playlists[f.name].filter(x => x.id !== t.id); saveAll(); render();
+    });
+    case 'local': return [
+      { t: '＋ Agregar música del teléfono', act: () => $('#fi').click() },
+      ...trackItems(S.local, removeLocal)
+    ];
+    case 'pick': return [
+      { t: '＋ Nueva playlist', act: () => { const n = newPlaylist(); if (n) { addToPlaylist(n, f.track); S.stack.pop(); render(); } } },
+      ...Object.keys(S.playlists).map(n => ({ t: n, s: S.playlists[n].length + ' canciones', act: () => { addToPlaylist(n, f.track); S.stack.pop(); render(); } }))
+    ];
+  }
+  return [];
+}
+function emptyMsg(f) {
+  if (S.loading) return 'Cargando…';
+  if (S.err && (f.v === 'search' || f.v === 'trend')) return S.err;
+  return ({
+    search: 'Escribí arriba y tocá Enter.', trend: 'Nada por acá.',
+    likes: 'Todavía no tenés favoritas.\nTocá ♥ en una canción.', pl: 'Playlist vacía.\nUsá ＋ en una canción.'
+  }[f.v] || '');
+}
+let lastView = null;
+function render() {
+  const f = F(), sc = $('#screen'), prevTop = sc.scrollTop;
+  $('#ttl').textContent = f.v === 'pl' ? f.name : (TITLES[f.v] || '');
+  if (f.v === 'now') { items = []; drawNow(sc, f); }
+  else {
+    items = buildItems(f);
+    let h = '';
+    if (f.v === 'search') h += `<input id="q" class="q" placeholder="Buscar canciones…" value="${esc(S.q)}" enterkeyhint="search" autocomplete="off" autocapitalize="off">`;
+    h += items.map((it, i) =>
+      `<div class="row${i === f.sel ? ' sel' : ''}" data-i="${i}">${it.art ? `<img src="${esc(it.art)}" loading="lazy" alt="">` : ''}` +
+      `<div class="tx"><div class="t">${esc(it.t)}</div>${it.s ? `<div class="s">${esc(it.s)}</div>` : ''}</div>` +
+      `${it.del ? '<span class="x" data-x="1">✕</span>' : ''}</div>`).join('');
+    const em = !items.length || (['search', 'trend'].includes(f.v) && S.loading) ? emptyMsg(f) : '';
+    if (em) h += `<div class="msg">${esc(em).replace(/\n/g, '<br>')}</div>`;
+    sc.innerHTML = h;
+    sc.scrollTop = lastView === f ? prevTop : 0;
+  }
+  lastView = f;
+  const t = target();
+  $('#bLike').classList.toggle('on', !!(t && S.likes[t.id]));
+  $('#bShuf').classList.toggle('on', S.shuffle);
+  $('#bRep').classList.toggle('on', S.repeat !== 'off');
+  $('#bRep').textContent = S.repeat === 'one' ? '⟳1' : '⟳';
+}
+function drawNow(sc) {
+  const t = S.queue[S.qi];
+  if (!t) { sc.innerHTML = '<div class="msg">Nada sonando.<br>Elegí algo en Buscar o Tendencias.</div>'; return; }
+  const flags = [S.shuffle ? '⤮ ALEAT' : '', S.repeat !== 'off' ? '⟳ ' + (S.repeat === 'one' ? 'UNA' : 'TODO') : '', S.likes[t.id] ? '♥' : ''].filter(Boolean).join('  ');
+  sc.innerHTML = `<div class="now"><div class="art">${t.art ? `<img src="${esc(t.art)}" alt="">` : '♪'}</div>` +
+    `<div class="nt">${esc(t.title)}</div><div class="na">${esc(t.artist)}</div>` +
+    `<div class="pb" id="pb"><i id="pf"></i></div><div class="tm"><span id="tc">0:00</span><span id="td">0:00</span></div>` +
+    `<div class="flags">${flags}</div></div>`;
+  paintProgress();
+}
+function reveal() {
+  const sc = $('#screen'), el = sc.querySelector('.row.sel'); if (!el) return;
+  if (el.offsetTop < sc.scrollTop) sc.scrollTop = el.offsetTop;
+  else if (el.offsetTop + el.offsetHeight > sc.scrollTop + sc.clientHeight) sc.scrollTop = el.offsetTop + el.offsetHeight - sc.clientHeight;
+}
+
+/* ---------- Eventos de pantalla ---------- */
+$('#screen').addEventListener('click', e => {
+  if (e.target.closest('#pb')) {
+    const r = e.target.closest('#pb').getBoundingClientRect();
+    if (isFinite(audio.duration)) audio.currentTime = ((e.clientX - r.left) / r.width) * audio.duration;
+    return;
+  }
+  const row = e.target.closest('.row'); if (!row) return;
+  const i = +row.dataset.i, it = items[i]; if (!it) return;
+  F().sel = i;
+  if (e.target.closest('[data-x]')) { it.del && it.del(); return; }
+  it.act && it.act();
+});
+$('#screen').addEventListener('keydown', e => {
+  if (e.target.id === 'q' && e.key === 'Enter') { e.target.blur(); doSearch(); }
+});
+$('#screen').addEventListener('input', e => { if (e.target.id === 'q') S.q = e.target.value; });
+
+/* ---------- Botones ---------- */
+$('#bLike').onclick = () => toggleLike(target());
+$('#bAdd').onclick = () => { const t = target(); t ? go('pick', { track: t }) : toast('Nada para agregar'); };
+$('#bShuf').onclick = toggleShuffle;
+$('#bRep').onclick = cycleRepeat;
+$('#wMenu').onclick = back;
+$('#wPlay').onclick = togglePlay;
+$('#wOk').onclick = () => {
+  if (F().v === 'now') return togglePlay();
+  const it = items[F().sel]; it && it.act && it.act();
+};
+function holdBtn(el, tap, dir) {
+  let t, iv, held = false;
+  const end = () => { clearTimeout(t); clearInterval(iv); };
+  el.addEventListener('pointerdown', () => { held = false; t = setTimeout(() => { held = true; iv = setInterval(() => seek(dir * 5), 200); }, 450); });
+  el.addEventListener('pointerup', () => { end(); if (!held) tap(); });
+  el.addEventListener('pointerleave', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+holdBtn($('#wPrev'), prev, -1);
+holdBtn($('#wNext'), () => next(false), 1);
+
+/* ---------- Rueda táctil estilo iPod ---------- */
+const wheel = $('#wheel');
+let ang = null, acc = 0;
+const angleOf = e => { const r = wheel.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
+function step(d) {
+  const f = F();
+  if (f.v === 'now') { seek(d * 5); return; }
+  if (!items.length) return;
+  f.sel = Math.max(0, Math.min(items.length - 1, f.sel + d));
+  render(); reveal();
+}
+wheel.addEventListener('pointerdown', e => {
+  if (e.target.closest('.wbtn,.center')) return;
+  wheel.setPointerCapture(e.pointerId); ang = angleOf(e); acc = 0;
+});
+wheel.addEventListener('pointermove', e => {
+  if (ang == null) return;
+  const a = angleOf(e); let d = a - ang;
+  if (d > 180) d -= 360; if (d < -180) d += 360;
+  ang = a; acc += d;
+  while (acc >= 24) { acc -= 24; step(1); }
+  while (acc <= -24) { acc += 24; step(-1); }
+});
+['pointerup', 'pointercancel'].forEach(ev => wheel.addEventListener(ev, () => { ang = null; }));
+
+/* ---------- Inicio ---------- */
+render();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
