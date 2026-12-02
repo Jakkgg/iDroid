@@ -1,0 +1,14 @@
+{
+  "name": "iDroid",
+  "short_name": "iDroid",
+  "description": "Reproductor de música estilo Walkman / iPod",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#141414",
+  "theme_color": "#141414",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
