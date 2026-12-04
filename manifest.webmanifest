@@ -1,14 +1,16 @@
 {
   "name": "iDroid",
   "short_name": "iDroid",
-  "description": "Reproductor de música estilo Walkman / iPod",
+  "description": "Reproductor de cassettes estilo iDroid: tu música local, offline y en segundo plano",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#141414",
-  "theme_color": "#141414",
+  "background_color": "#14242d",
+  "theme_color": "#14242d",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }
