@@ -308,6 +308,8 @@ async function scanRoot(h) {
     }
   }
   await walk(h, '', '', 0);
+  // Si no hay subcarpetas con música, la carpeta elegida es en sí una playlist.
+  if (out.length && out.every(t => !t.tape)) out.forEach(t => { t.tape = h.name; });
   return out;
 }
 async function rescan() {
@@ -347,15 +349,21 @@ async function initFs() {
 }
 async function importFiles(list) {
   let n = 0;
-  const idx = LS.get('idroid2_imp', []), seen = new Set(idx.map(x => x.key));
-  for (const f of list) {
-    if (!(AUDIO_RE.test(f.name) || (f.type || '').startsWith('audio/'))) continue;
-    const rel = f.webkitRelativePath || '';
+  const idx = LS.get('idroid2_imp', []), byKey = new Map(idx.map(x => [x.key, x]));
+  const audioFiles = [...list].filter(f => AUDIO_RE.test(f.name) || (f.type || '').startsWith('audio/'));
+  const relOf = f => f.webkitRelativePath || '';
+  // Si la carpeta elegida tiene subcarpetas, es la carpeta raíz (iDroid): cada subcarpeta es una playlist.
+  // Si no tiene subcarpetas, la carpeta elegida es una playlist con su propio nombre.
+  const hasSub = audioFiles.some(f => relOf(f).split('/').length >= 3);
+  for (const f of audioFiles) {
+    const rel = relOf(f);
     const parts = rel ? rel.split('/') : [f.name];
     const key = 'imp/' + (rel || f.name);
-    const tape = parts.length >= 3 ? parts[1] : '';
+    const tape = parts.length >= 3 ? parts[1] : (parts.length === 2 && !hasSub ? parts[0] : '');
     try { await idbPut('files', key, f); } catch { toast('No hay espacio para guardar'); break; }
-    if (!seen.has(key)) { idx.push({ key, title: f.name.replace(/\.[^.]+$/, ''), tape }); seen.add(key); }
+    const prev = byKey.get(key);
+    if (prev) prev.tape = tape;
+    else { const m = { key, title: f.name.replace(/\.[^.]+$/, ''), tape }; idx.push(m); byKey.set(key, m); }
     n++;
   }
   LS.set('idroid2_imp', idx); loadImp(); rebuild();
