@@ -282,16 +282,41 @@ const SFX = (() => {
 
 /* ================= biblioteca ================= */
 function loadImp() {
-  impTracks = LS.get('idroid2_imp', []).map(m => ({ ...m, src: 'idb', getFile: () => idbGet('files', m.key) }));
+  impTracks = LS.get('idroid2_imp', []).map(m => {
+    const o = { ...m, fname: m.title, src: 'idb', getFile: () => idbGet('files', m.key) };
+    applyCache(o); return o;
+  });
 }
 function rebuild() {
   tracks = [...fsTracks, ...impTracks].sort((a, b) => nat(a.key, b.key));
   if (S.tape.startsWith('dir:') && !tracks.some(t => t.tape === S.tape.slice(4))) S.tape = 'all';
   if (S.tape.startsWith('pl:') && !S.pls[S.tape.slice(3)]) S.tape = 'all';
   render();
+  clearTimeout(enrichT); enrichT = setTimeout(enrichTitles, 150);
 }
 const dirTapes = () => [...new Set(tracks.map(t => t.tape).filter(Boolean))].sort(nat);
 
+/* Canciones de la carpeta: se ubican por su ruta, así la lista se puede mostrar sin escanear. */
+function mkFs(key, fname, tape) {
+  const o = { key, title: fname, fname, tape, src: 'fs', getFile: () => fsGetFile(key.slice(3)) };
+  applyCache(o); return o;
+}
+async function fsGetFile(rel) {
+  if (!rootHandle) return null;
+  let d = rootHandle; const p = rel.split('/');
+  for (let i = 0; i < p.length - 1; i++) d = await d.getDirectoryHandle(p[i]);
+  return (await d.getFileHandle(p[p.length - 1])).getFile();
+}
+async function ensurePerm() { // se llama desde un toque del usuario: Chrome puede mostrar el cartel de permiso
+  if (!rootHandle) return false;
+  try {
+    if ((await rootHandle.queryPermission({ mode: 'read' })) === 'granted') return true;
+    return (await rootHandle.requestPermission({ mode: 'read' })) === 'granted';
+  } catch { return false; }
+}
+function loadFsIdx() {
+  fsTracks = LS.get('idroid2_fsidx', []).map(m => mkFs(m.key, m.f, m.p));
+}
 async function scanRoot(h) {
   const out = [];
   async function walk(dir, tape, base, depth) {
@@ -301,7 +326,9 @@ async function scanRoot(h) {
     for (const [name, e] of ents) {
       if (name.startsWith('.')) continue;
       if (e.kind === 'file') {
-        if (AUDIO_RE.test(name)) out.push({ key: 'fs/' + base + name, title: name.replace(/\.[^.]+$/, ''), tape, src: 'fs', getFile: () => e.getFile() });
+        if (AUDIO_RE.test(name)) {
+          out.push(mkFs('fs/' + base + name, name.replace(/\.[^.]+$/, ''), tape));
+        }
       } else {
         await walk(e, depth === 0 ? name : tape, base + name + '/', depth + 1);
       }
@@ -316,6 +343,7 @@ async function rescan() {
   if (!rootHandle) return;
   try {
     fsTracks = await scanRoot(rootHandle);
+    LS.set('idroid2_fsidx', fsTracks.map(t => ({ key: t.key, f: t.fname, p: t.tape })));
     S.needPerm = false;
     rebuild();
     toast(fsTracks.length + ' canciones en tu carpeta');
@@ -342,6 +370,7 @@ async function initFs() {
   if (!HAS_FS) return;
   try { rootHandle = await idbGet('meta', 'root'); } catch {}
   if (!rootHandle) return;
+  loadFsIdx(); rebuild(); // muestra tu lista guardada al instante, sin pedir nada
   try {
     const p = await rootHandle.queryPermission({ mode: 'read' });
     if (p === 'granted') await rescan(); else { S.needPerm = true; render(); }
@@ -372,6 +401,200 @@ async function importFiles(list) {
 $('#fFiles').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
 $('#fDir').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
 
+/* ================= títulos desde las etiquetas del archivo (Propiedades → Título) ================= */
+const TC = LS.get('idroid2_titles', {}); // caché: key → { s: tamaño:fecha, t: título }
+let tcDirty = false;
+const saveTC = () => { if (tcDirty) { tcDirty = false; LS.set('idroid2_titles', TC); } };
+function applyCache(t) { const c = TC[t.key]; if (c && c.t) t.title = c.t; }
+
+const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const synchsafe = (b, o) => ((b[o] & 0x7f) << 21) | ((b[o + 1] & 0x7f) << 14) | ((b[o + 2] & 0x7f) << 7) | (b[o + 3] & 0x7f);
+const ascii = (b, o, n) => { let s = ''; for (let i = 0; i < n && o + i < b.length; i++) s += String.fromCharCode(b[o + i]); return s; };
+function decText(b, enc) { // codificación de texto de ID3
+  let s = '';
+  try {
+    if (enc === 1) {
+      if (b[0] === 0xFF && b[1] === 0xFE) s = new TextDecoder('utf-16le').decode(b.subarray(2));
+      else if (b[0] === 0xFE && b[1] === 0xFF) s = new TextDecoder('utf-16be').decode(b.subarray(2));
+      else s = new TextDecoder('utf-16le').decode(b);
+    } else if (enc === 2) s = new TextDecoder('utf-16be').decode(b);
+    else if (enc === 3) s = new TextDecoder('utf-8').decode(b);
+    else s = new TextDecoder('windows-1252').decode(b);
+  } catch { s = ''; }
+  return s.split('\0')[0].trim();
+}
+function decAuto(b) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
+  catch { return new TextDecoder('windows-1252').decode(b); }
+}
+function deunsync(p) { const o = []; for (let i = 0; i < p.length; i++) { o.push(p[i]); if (p[i] === 0xFF && p[i + 1] === 0) i++; } return Uint8Array.from(o); }
+function vorbisComments(b, p) {
+  if (p + 4 > b.length) return '';
+  p += 4 + u32le(b, p);
+  if (p + 4 > b.length) return '';
+  const n = u32le(b, p); p += 4;
+  const td = new TextDecoder('utf-8');
+  for (let i = 0; i < n; i++) {
+    if (p + 4 > b.length) break;
+    const l = u32le(b, p); p += 4;
+    if (p + l > b.length) break;
+    const s = td.decode(b.subarray(p, p + l)); p += l;
+    const eq = s.indexOf('=');
+    if (eq > 0 && s.slice(0, eq).toUpperCase() === 'TITLE') return s.slice(eq + 1).trim();
+  }
+  return '';
+}
+
+/* Lee el título de MP3 (ID3v2/v1), M4A/MP4, FLAC, OGG/Opus y WAV. Devuelve '' si no tiene. */
+async function readTag(file) {
+  const size = file.size, cache = { off: -1, buf: null };
+  const rd = async (off, len) => {
+    if (off < 0 || off >= size || len <= 0) return new Uint8Array(0);
+    len = Math.min(len, size - off);
+    if (cache.buf && off >= cache.off && off + len <= cache.off + cache.buf.length) return cache.buf.subarray(off - cache.off, off - cache.off + len);
+    const end = Math.min(size, off + Math.max(len, 32768));
+    const buf = new Uint8Array(await file.slice(off, end).arrayBuffer());
+    cache.off = off; cache.buf = buf;
+    return buf.subarray(0, len);
+  };
+  async function id3v2(b0) {
+    const h = await rd(b0, 10);
+    if (h.length < 10 || ascii(h, 0, 3) !== 'ID3') return '';
+    const ver = h[3], flags = h[5], end = b0 + 10 + synchsafe(h, 6);
+    let off = b0 + 10;
+    if (ver >= 3 && (flags & 0x40)) { const eh = await rd(off, 4); off += ver === 4 ? synchsafe(eh, 0) : u32(eh, 0) + 4; }
+    const hl = ver === 2 ? 6 : 10;
+    while (off + hl <= end) {
+      const fh = await rd(off, hl);
+      if (fh.length < hl || fh[0] === 0) break;
+      let id, fsz;
+      if (ver === 2) { id = ascii(fh, 0, 3); fsz = (fh[3] << 16) | (fh[4] << 8) | fh[5]; }
+      else { id = ascii(fh, 0, 4); fsz = ver === 4 ? synchsafe(fh, 4) : u32(fh, 4); }
+      if (fsz <= 0 || off + hl + fsz > end) break;
+      if (id === 'TIT2' || id === 'TT2') {
+        let p = await rd(off + hl, Math.min(fsz, 4096));
+        if (flags & 0x80) p = deunsync(p);
+        return p.length > 1 ? decText(p.subarray(1), p[0]) : '';
+      }
+      off += hl + fsz;
+    }
+    return '';
+  }
+  async function id3v1() {
+    if (size < 128) return '';
+    const b = await rd(size - 128, 128);
+    return ascii(b, 0, 3) === 'TAG' ? decText(b.subarray(3, 33), 0) : '';
+  }
+  async function flac() {
+    let off = 4;
+    for (let k = 0; k < 64; k++) {
+      const h = await rd(off, 4); if (h.length < 4) break;
+      const last = h[0] & 0x80, type = h[0] & 0x7f, len = (h[1] << 16) | (h[2] << 8) | h[3];
+      if (type === 4) return vorbisComments(await rd(off + 4, Math.min(len, 1 << 20)), 0);
+      off += 4 + len; if (last) break;
+    }
+    return '';
+  }
+  async function ogg() {
+    const b = await rd(0, 262144);
+    const find = pat => { outer: for (let i = 0; i <= b.length - pat.length; i++) { for (let j = 0; j < pat.length; j++) if (b[i + j] !== pat[j]) continue outer; return i; } return -1; };
+    let i = find([0x4f, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73]); // OpusTags
+    if (i >= 0) return vorbisComments(b, i + 8);
+    i = find([3, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73]);             // \x03vorbis
+    return i >= 0 ? vorbisComments(b, i + 7) : '';
+  }
+  async function atoms(start, end, cb) {
+    let off = start;
+    while (off + 8 <= end) {
+      const h = await rd(off, 16); if (h.length < 8) break;
+      let sz = u32(h, 0), hdr = 8;
+      const type = ascii(h, 4, 4);
+      if (sz === 1) { sz = u32(h, 8) * 4294967296 + u32(h, 12); hdr = 16; } else if (sz === 0) sz = end - off;
+      if (sz < 8) break;
+      const r = await cb(type, off, hdr, sz); if (r) return r;
+      off += sz;
+    }
+    return null;
+  }
+  async function mp4() {
+    return atoms(0, size, (t1, o1, h1, s1) => t1 !== 'moov' ? null :
+      atoms(o1 + h1, o1 + s1, (t2, o2, h2, s2) => t2 !== 'udta' ? null :
+      atoms(o2 + h2, o2 + s2, async (t3, o3, h3, s3) => {
+        if (t3 !== 'meta') return null;
+        const peek = await rd(o3 + 12, 4);
+        const st = ascii(peek, 0, 4) === 'hdlr' ? o3 + h3 : o3 + h3 + 4;
+        return atoms(st, o3 + s3, (t4, o4, h4, s4) => t4 !== 'ilst' ? null :
+          atoms(o4 + h4, o4 + s4, async (t5, o5, h5, s5) => {
+            if (t5 !== '\xa9nam') return null;
+            const d = await rd(o5 + h5, Math.min(s5 - h5, 4096));
+            if (d.length > 16 && ascii(d, 4, 4) === 'data') return new TextDecoder('utf-8').decode(d.subarray(16, Math.min(d.length, u32(d, 0)))).trim() || null;
+            return null;
+          }));
+      })));
+  }
+  async function wav() {
+    let off = 12;
+    for (let k = 0; k < 200; k++) {
+      const h = await rd(off, 8); if (h.length < 8) break;
+      const id = ascii(h, 0, 4), sz = u32le(h, 4);
+      if (id === 'LIST') {
+        const t = await rd(off + 8, 4);
+        if (ascii(t, 0, 4) === 'INFO') {
+          let p = off + 12; const e = off + 8 + sz;
+          while (p + 8 <= e) {
+            const sh = await rd(p, 8); if (sh.length < 8) break;
+            const sid = ascii(sh, 0, 4), ssz = u32le(sh, 4);
+            if (sid === 'INAM') return decAuto(await rd(p + 8, Math.min(ssz, 2048))).split('\0')[0].trim();
+            p += 8 + ssz + (ssz & 1);
+          }
+        }
+      } else if (id.toLowerCase() === 'id3 ') {
+        const t = await id3v2(off + 8); if (t) return t;
+      }
+      off += 8 + sz + (sz & 1);
+    }
+    return '';
+  }
+  try {
+    const head = await rd(0, 12);
+    let t = '';
+    if (ascii(head, 0, 3) === 'ID3') t = await id3v2(0);
+    else if (ascii(head, 0, 4) === 'fLaC') t = await flac();
+    else if (ascii(head, 0, 4) === 'OggS') t = await ogg();
+    else if (ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 4) === 'WAVE') t = await wav();
+    else if (ascii(head, 4, 4) === 'ftyp') t = await mp4();
+    if (!t) t = await id3v1();
+    return (t || '').replace(/�/g, '').trim();
+  } catch { return ''; }
+}
+
+/* En segundo plano: lee el título de cada archivo; sin título usa el nombre del archivo */
+let enrichRun = 0, enrichT = null;
+async function enrichTitles() {
+  const run = ++enrichRun, list = tracks.slice();
+  let i = 0, changed = 0, last = Date.now();
+  const worker = async () => {
+    while (i < list.length) {
+      if (run !== enrichRun) return;
+      const t = list[i++];
+      try {
+        const f = await t.getFile(); if (!f) continue;
+        const sig = f.size + ':' + (f.lastModified || 0), c = TC[t.key];
+        let tag;
+        if (c && c.s === sig) tag = c.t;
+        else { tag = await readTag(f); TC[t.key] = { s: sig, t: tag }; tcDirty = true; }
+        const nt = tag || t.fname;
+        if (nt !== t.title) { t.title = nt; changed++; }
+      } catch {}
+      if (changed && Date.now() - last > 500) { last = Date.now(); changed = 0; saveTC(); render(); }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (run !== enrichRun) return;
+  saveTC(); render();
+}
+
 /* ================= listas / cassettes ================= */
 function baseList() {
   const t = S.tape;
@@ -385,7 +608,7 @@ function baseList() {
 }
 function visList() {
   const q = norm(S.q.trim());
-  if (q) return tracks.filter(x => norm(x.title + ' ' + x.tape).includes(q));
+  if (q) return tracks.filter(x => norm(x.title + ' ' + (x.fname || '') + ' ' + x.tape).includes(q));
   return baseList();
 }
 function tapeLabel(id) {
@@ -414,15 +637,15 @@ function addToTape(name, t) {
 }
 
 /* ================= reproductor ================= */
-let curUrl = null, token = 0;
+let curUrl = null, token = 0, pre = null;
 function shuffled(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-function startQueue(list, i) { Q.list = list.slice(); Q.hist = []; Q.bag = []; playAt(i); }
-function nextIdx(auto) {
+function startQueue(list, i) { Q.list = list.slice(); Q.hist = []; Q.bag = []; dropPre(); playAt(i); }
+function nextIdx(auto, consume = true) {
   const n = Q.list.length; if (!n) return -1;
   if (auto && S.loop === 'one') return Q.i;
   if (S.shuffle && n > 1) {
     if (!Q.bag.length) Q.bag = shuffled([...Array(n).keys()].filter(k => k !== Q.i));
-    return Q.bag.pop();
+    return consume ? Q.bag.pop() : Q.bag[Q.bag.length - 1];
   }
   let i = Q.i + 1;
   if (i >= n) { if (S.loop === 'all' || !auto) i = 0; else return -1; }
@@ -442,27 +665,56 @@ function goPrev() {
   else i = (Q.i - 1 + Q.list.length) % Q.list.length;
   playAt(i);
 }
+/* La canción siguiente se prepara mientras suena la actual. Así, cuando termina, el cambio es
+   inmediato (sin esperas). Con la pantalla apagada Android congela la página si hay un silencio
+   entre canciones, y la música se cortaba a las 2 canciones. */
+function dropPre() { if (pre) { URL.revokeObjectURL(pre.url); pre = null; } }
+async function prefetchNext() {
+  const idx = nextIdx(true, false);
+  const t = idx >= 0 && idx !== Q.i ? Q.list[idx] : null;
+  if (!t) { dropPre(); return; }
+  if (pre && pre.idx === idx && pre.key === t.key) return;
+  dropPre();
+  try {
+    const f = await t.getFile(); if (!f) return;
+    if (nextIdx(true, false) !== idx) return; // mientras tanto cambió el plan
+    pre = { idx, key: t.key, url: URL.createObjectURL(f) };
+  } catch {}
+}
 async function playAt(i) {
   const t = Q.list[i]; if (!t) return;
   Q.i = i;
   const tk = ++token;
-  if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = null; }
-  let f;
-  try { f = await t.getFile(); }
-  catch (e) {
+  let url = null;
+  if (pre && pre.idx === i && pre.key === t.key) { url = pre.url; pre = null; } // listo: sin esperas
+  else {
+    let f;
+    try {
+      if (t.src === 'fs') {
+        const ok = await ensurePerm();
+        if (tk !== token) return;
+        if (!ok) { S.needPerm = true; toast('Falta el permiso de la carpeta'); render(); return; }
+        if (S.needPerm) { S.needPerm = false; rescan(); } // permiso recién concedido: actualizo la lista en segundo plano
+      }
+      f = await t.getFile();
+    } catch (e) {
+      if (tk !== token) return;
+      if (e && e.name === 'NotAllowedError') { S.needPerm = true; toast('Reconectá la carpeta iDroid'); render(); }
+      else toast('Archivo no encontrado. Tocá RESCANEAR');
+      return;
+    }
     if (tk !== token) return;
-    if (e && e.name === 'NotAllowedError') { S.needPerm = true; toast('Reconectá la carpeta iDroid'); render(); }
-    else toast('Archivo no encontrado. Tocá RESCANEAR');
-    return;
+    if (!f) { toast('Archivo no encontrado'); return; }
+    url = URL.createObjectURL(f);
   }
-  if (tk !== token) return;
-  if (!f) { toast('Archivo no encontrado'); return; }
-  curUrl = URL.createObjectURL(f);
-  audio.src = curUrl; audio.playbackRate = 1;
+  const old = curUrl; curUrl = url;
+  audio.src = url; audio.playbackRate = 1;
+  if (old) URL.revokeObjectURL(old);
   render(true);
   try { await audio.play(); }
   catch (e) { if (tk === token && e.name !== 'AbortError') toast('No se pudo reproducir'); }
   updateMedia(t);
+  prefetchNext();
 }
 function togglePlay() {
   SFX.click();
@@ -592,6 +844,7 @@ function syncUI() {
   const t = Q.list[Q.i];
   $('#np').textContent = t ? (playing ? '▶ ' : '❚❚ ') + t.title : '— SIN CASSETTE —';
   $('#bLike').classList.toggle('on', !!(t && S.likes[t.key]));
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {} }
   $('#ct').textContent = t ? t.title : '— SIN CASSETTE —';
   $('#cs').textContent = ((t && t.tape) || 'iDROID') + ' · SIDE A';
 }
@@ -606,7 +859,7 @@ function renderList(scrollCur) {
   viewList = visList();
   const cur = Q.list[Q.i], playing = !audio.paused && !!audio.src;
   let h = '';
-  if (S.needPerm) h += '<button class="banner" data-act="reconnect">▸ TOCÁ PARA RECONECTAR LA CARPETA iDROID</button>';
+  if (S.needPerm) h += '<button class="banner" data-act="reconnect">▸ RECONECTAR CARPETA iDROID (1 TOQUE)</button>';
   if (!tracks.length) { if (!S.needPerm) h += emptyHTML(); }
   else if (!viewList.length) h += `<div class="msg">${S.q.trim() ? 'SIN RESULTADOS' : 'CASSETTE VACÍA'}</div>`;
   else h += viewList.map((t, i) => {
@@ -716,9 +969,10 @@ $('#pPlay').onclick = togglePlay;
 $('#bStop').onclick = stopPlay;
 $('#pStop').onclick = stopPlay;
 $('#bLike').onclick = () => toggleLike(Q.list[Q.i]);
-$('#bShuf').onclick = () => { SFX.click(); S.shuffle = !S.shuffle; Q.bag = []; savePrefs(); syncUI(); toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no')); };
+$('#bShuf').onclick = () => { SFX.click(); S.shuffle = !S.shuffle; Q.bag = []; savePrefs(); syncUI(); prefetchNext(); toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no')); };
 $('#bLoop').onclick = () => {
   SFX.click(); S.loop = { off: 'all', all: 'one', one: 'off' }[S.loop]; savePrefs(); syncUI();
+  audio.loop = S.loop === 'one'; prefetchNext();
   toast('Bucle: ' + { off: 'no', all: 'toda la lista', one: 'una canción' }[S.loop]);
 };
 $('#q').addEventListener('input', e => { S.q = e.target.value; $('#tapeName').textContent = S.q.trim() ? 'RESULTADOS' : tapeLabel(S.tape); renderList(); });
@@ -737,6 +991,8 @@ function clock() { const d = new Date(); $('#clk').textContent = String(d.getHou
 setInterval(clock, 15000); clock();
 
 /* ================= inicio ================= */
+audio.loop = S.loop === 'one';
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {}
 applyVol(); loadImp(); rebuild(); initFs();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
