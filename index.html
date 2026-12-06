@@ -26,7 +26,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .reel.a{left:-170px;top:110px}.reel.b{right:-190px;bottom:30px;animation-duration:9s}
 @keyframes spin{to{transform:rotate(360deg)}}
 .ui{position:relative;z-index:1;height:100%;display:flex;flex-direction:column;min-height:0;
-  padding:calc(12px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom))}
+  padding:calc(12px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 14px calc(12px + max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))}
 .hd{display:flex;justify-content:space-between;align-items:flex-start;font-family:var(--mono)}
 .ver{font-size:14px;letter-spacing:1px;color:#e6fbff}
 .sub{font-size:15px;letter-spacing:1px;color:var(--yl);margin-top:2px}
@@ -94,7 +94,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .pm button:active{transform:translateY(4px);box-shadow:0 1px 0 #05111a;background:rgba(156,236,255,.34)}
 #toast{position:absolute;left:14px;right:14px;bottom:78px;z-index:20;background:#06222bf0;border:1px solid var(--cy);color:var(--cy);font-family:var(--mono);font-size:13px;padding:8px 10px;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
 #ov{position:absolute;inset:0;z-index:10;background:rgba(6,16,22,.92);display:flex;flex-direction:column;
-  padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom))}
+  padding:calc(14px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 14px calc(14px + max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))}
 #ov[hidden]{display:none}
 .ovh{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px}
 .ovt{color:var(--yl);font-family:var(--mono);letter-spacing:1px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -202,7 +202,17 @@ const savePrefs = () => LS.set('idroid2_prefs', { vol: S.vol, shuffle: S.shuffle
 let tracks = [], fsTracks = [], impTracks = [], rootHandle = null, viewList = [];
 const Q = { list: [], i: -1, hist: [], bag: [] };
 const audio = $('#audio');
-const HAS_FS = 'showDirectoryPicker' in window;
+/* ¿Estamos dentro de la app instalada (Capacitor)? Entonces el reproductor y la carpeta son nativos. */
+const NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+const NP = NATIVE ? ((window.Capacitor.Plugins && window.Capacitor.Plugins.IDroidPlayer) ||
+  (typeof window.Capacitor.registerPlugin === 'function' && window.Capacitor.registerPlugin('IDroidPlayer'))) : null;
+const NS = { playing: false, id: '', pos: 0, dur: 0, at: 0 }; // estado del reproductor nativo (ms)
+const HAS_FS = NATIVE || 'showDirectoryPicker' in window;
+const isPlaying = () => NATIVE ? NS.playing : (!audio.paused && !!audio.src);
+const curTime = () => NATIVE
+  ? Math.min((NS.pos + (NS.playing ? Date.now() - NS.at : 0)) / 1000, NS.dur > 0 ? NS.dur / 1000 : 1e9)
+  : audio.currentTime;
+const durTime = () => NATIVE ? (NS.dur > 0 ? NS.dur / 1000 : NaN) : audio.duration;
 
 /* ================= IndexedDB ================= */
 const dbp = new Promise((res, rej) => {
@@ -282,6 +292,7 @@ const SFX = (() => {
 
 /* ================= biblioteca ================= */
 function loadImp() {
+  if (NATIVE) { impTracks = []; return; }
   impTracks = LS.get('idroid2_imp', []).map(m => {
     const o = { ...m, fname: m.title, src: 'idb', getFile: () => idbGet('files', m.key) };
     applyCache(o); return o;
@@ -292,9 +303,109 @@ function rebuild() {
   if (S.tape.startsWith('dir:') && !tracks.some(t => t.tape === S.tape.slice(4))) S.tape = 'all';
   if (S.tape.startsWith('pl:') && !S.pls[S.tape.slice(3)]) S.tape = 'all';
   render();
-  clearTimeout(enrichT); enrichT = setTimeout(enrichTitles, 150);
+  clearTimeout(enrichT); enrichT = setTimeout(NATIVE ? enrichNative : enrichTitles, 150);
 }
 const dirTapes = () => [...new Set(tracks.map(t => t.tape).filter(Boolean))].sort(nat);
+
+/* ================= modo nativo: carpeta y reproductor de Android ================= */
+let nFolder = null;
+function mkSaf(f) {
+  const fname = f.name.replace(/\.[^.]+$/, '');
+  const o = { key: 'sa/' + f.key, title: fname, fname, tape: f.tape || '', src: 'saf', uri: f.uri, sig: f.size + ':' + f.mod, getFile: async () => null };
+  applyCache(o); return o;
+}
+async function nRescan() {
+  if (!nFolder) return;
+  try {
+    const r = await NP.listFolder({ uri: nFolder.uri });
+    const out = (r.files || []).map(mkSaf);
+    // Si no hay subcarpetas, la carpeta elegida es en sí una playlist
+    if (out.length && out.every(t => !t.tape)) out.forEach(t => { t.tape = r.name || nFolder.name || 'iDroid'; });
+    fsTracks = out;
+    LS.set('idroid2_fsidx', out.map(t => ({ key: t.key, f: t.fname, p: t.tape, u: t.uri, s: t.sig })));
+    rebuild();
+    toast(out.length + ' canciones en tu carpeta');
+  } catch (e) { toast('No pude leer la carpeta. Elegila de nuevo en AJUSTES'); }
+}
+async function nInit() {
+  loadFsIdx(); rebuild(); // lista guardada al instante
+  try {
+    const r = await NP.getFolder();
+    if (r && r.uri) { nFolder = r; await nRescan(); }
+    else { fsTracks = []; LS.set('idroid2_fsidx', []); rebuild(); }
+  } catch {}
+  try { NP.ensureNotifications(); } catch {}
+}
+async function enrichNative() { // títulos desde las etiquetas, leídos por Android
+  const run = ++enrichRun;
+  const todo = tracks.filter(t => { const c = TC[t.key]; return !(c && c.s === t.sig); });
+  for (let i = 0; i < todo.length; i += 25) {
+    if (run !== enrichRun) return;
+    const batch = todo.slice(i, i + 25);
+    try {
+      const r = await NP.readTitles({ uris: batch.map(t => t.uri) });
+      const titles = (r && r.titles) || {};
+      batch.forEach(t => {
+        const tag = String(titles[t.uri] || '').trim();
+        TC[t.key] = { s: t.sig, t: tag }; tcDirty = true;
+        t.title = tag || t.fname;
+      });
+    } catch {}
+    saveTC(); render();
+  }
+}
+function onNativeState(s) {
+  if (!s || (!s.id && Q.list.length)) return; // ignora el estado "vacío" de un reproductor todavía no conectado
+  const wasPlaying = NS.playing, wasId = NS.id;
+  NS.playing = !!s.playing; NS.pos = s.pos || 0; NS.dur = s.dur || 0; NS.id = s.id || ''; NS.at = Date.now();
+  if (NS.id && NS.id !== wasId) { // cambió de canción (también pasa solo, con la pantalla apagada)
+    let k = Q.list.findIndex(t => t.key === NS.id);
+    if (k < 0) { Q.list = tracks.slice(); k = Q.list.findIndex(t => t.key === NS.id); }
+    if (k >= 0) { Q.i = k; render(true); paint(); return; }
+  }
+  if (wasPlaying !== NS.playing) { syncUI(); renderList(); }
+  paint();
+}
+async function nStartQueue(list, i, opts = {}) {
+  if (!list.length) return;
+  Q.base = list.slice();
+  let order = list.slice(), start = i;
+  if (S.shuffle && order.length > 1) { // aleatorio: la elegida primero y el resto mezclado
+    order = [order[i], ...shuffled(order.filter((_, k) => k !== i))]; start = 0;
+  }
+  Q.list = order; Q.i = start;
+  NS.id = order[start].key; NS.playing = opts.play !== false; NS.pos = opts.startMs || 0; NS.dur = 0; NS.at = Date.now();
+  render(true);
+  try {
+    await NP.setQueue({
+      items: order.map(t => ({ id: t.key, uri: t.uri, title: t.title, artist: t.tape || 'iDroid' })),
+      index: start, startMs: opts.startMs || 0, repeat: S.loop, play: opts.play !== false
+    });
+    applyVol();
+  } catch (e) { toast('No se pudo reproducir'); }
+}
+function nRequeue() { // al activar/desactivar aleatorio: rearma el orden sin cortar la canción actual
+  const t = Q.list[Q.i]; if (!t || !Q.base) return;
+  const i = Q.base.findIndex(x => x.key === t.key);
+  nStartQueue(Q.base, i < 0 ? 0 : i, { startMs: curTime() * 1000, play: NS.playing });
+}
+function nToggle() {
+  SFX.click();
+  if (!Q.list.length) {
+    const l = visList(); if (!l.length) return toast('No hay canciones');
+    nStartQueue(l, S.shuffle ? Math.floor(Math.random() * l.length) : 0); return;
+  }
+  NP.toggle().catch(() => {});
+}
+function seekTo(sec) {
+  if (NATIVE) { NS.pos = sec * 1000; NS.at = Date.now(); NP.seekTo({ ms: Math.round(sec * 1000) }).catch(() => {}); return; }
+  if (audio.src) audio.currentTime = sec;
+}
+function seekBy(sec) {
+  if (NATIVE) { NP.seekBy({ ms: Math.round(sec * 1000) }).catch(() => {}); return; }
+  if (!audio.src) return;
+  audio.currentTime = Math.max(0, Math.min(audio.duration || 1e9, audio.currentTime + sec));
+}
 
 /* Canciones de la carpeta: se ubican por su ruta, así la lista se puede mostrar sin escanear. */
 function mkFs(key, fname, tape) {
@@ -315,6 +426,13 @@ async function ensurePerm() { // se llama desde un toque del usuario: Chrome pue
   } catch { return false; }
 }
 function loadFsIdx() {
+  if (NATIVE) {
+    fsTracks = LS.get('idroid2_fsidx', []).filter(m => m.u).map(m => {
+      const o = { key: m.key, title: m.f, fname: m.f, tape: m.p, src: 'saf', uri: m.u, sig: m.s, getFile: async () => null };
+      applyCache(o); return o;
+    });
+    return;
+  }
   fsTracks = LS.get('idroid2_fsidx', []).map(m => mkFs(m.key, m.f, m.p));
 }
 async function scanRoot(h) {
@@ -340,6 +458,7 @@ async function scanRoot(h) {
   return out;
 }
 async function rescan() {
+  if (NATIVE) return nRescan();
   if (!rootHandle) return;
   try {
     fsTracks = await scanRoot(rootHandle);
@@ -350,6 +469,11 @@ async function rescan() {
   } catch (e) { toast('No pude leer la carpeta'); }
 }
 async function pickFolder() {
+  if (NATIVE) { // selector de carpetas de Android: se elige una sola vez y queda guardada
+    try { nFolder = await NP.pickFolder(); await nRescan(); }
+    catch (e) { if (!/cancel/i.test((e && e.message) || '')) toast('No se pudo elegir la carpeta'); }
+    return;
+  }
   try {
     const h = await window.showDirectoryPicker({ id: 'idroid', mode: 'read' });
     rootHandle = h;
@@ -367,6 +491,7 @@ async function reconnect() {
   } catch { toast('No se pudo reconectar'); }
 }
 async function initFs() {
+  if (NATIVE) return nInit();
   if (!HAS_FS) return;
   try { rootHandle = await idbGet('meta', 'root'); } catch {}
   if (!rootHandle) return;
@@ -639,7 +764,7 @@ function addToTape(name, t) {
 /* ================= reproductor ================= */
 let curUrl = null, token = 0, pre = null;
 function shuffled(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-function startQueue(list, i) { Q.list = list.slice(); Q.hist = []; Q.bag = []; dropPre(); playAt(i); }
+function startQueue(list, i) { if (NATIVE) return nStartQueue(list, i); Q.list = list.slice(); Q.hist = []; Q.bag = []; dropPre(); playAt(i); }
 function nextIdx(auto, consume = true) {
   const n = Q.list.length; if (!n) return -1;
   if (auto && S.loop === 'one') return Q.i;
@@ -652,6 +777,7 @@ function nextIdx(auto, consume = true) {
   return i;
 }
 function goNext(auto) {
+  if (NATIVE) { NP.next().catch(() => {}); return; }
   const i = nextIdx(auto);
   if (i < 0) { audio.pause(); audio.currentTime = 0; return; }
   if (S.shuffle && Q.i >= 0) { Q.hist.push(Q.i); if (Q.hist.length > 200) Q.hist.shift(); }
@@ -659,6 +785,7 @@ function goNext(auto) {
 }
 function goPrev() {
   if (!Q.list.length) return;
+  if (NATIVE) { NP.previous().catch(() => {}); return; }
   if (audio.currentTime > 3) { audio.currentTime = 0; return; }
   let i;
   if (S.shuffle && Q.hist.length) i = Q.hist.pop();
@@ -717,6 +844,7 @@ async function playAt(i) {
   prefetchNext();
 }
 function togglePlay() {
+  if (NATIVE) return nToggle();
   SFX.click();
   if (!audio.src) {
     const l = visList(); if (!l.length) return toast('No hay canciones');
@@ -724,7 +852,11 @@ function togglePlay() {
   }
   audio.paused ? audio.play().catch(() => {}) : audio.pause();
 }
-function stopPlay() { SFX.click(); audio.pause(); if (audio.src) audio.currentTime = 0; }
+function stopPlay() {
+  SFX.click();
+  if (NATIVE) { NP.stop().catch(() => {}); return; }
+  audio.pause(); if (audio.src) audio.currentTime = 0;
+}
 audio.addEventListener('ended', () => goNext(true));
 audio.addEventListener('error', () => { if (audio.src && audio.error) toast('Error de audio (código ' + audio.error.code + ')'); });
 audio.addEventListener('timeupdate', paint);
@@ -732,7 +864,11 @@ audio.addEventListener('loadedmetadata', paint);
 ['play', 'pause'].forEach(ev => audio.addEventListener(ev, () => { syncUI(); renderList(); }));
 
 /* volumen: la curva cuadrática hace que lo bajo sea realmente bajo */
-const applyVol = (mul = 1) => { audio.volume = Math.max(0, Math.min(1, S.vol * S.vol * mul)); };
+const applyVol = (mul = 1) => {
+  const v = Math.max(0, Math.min(1, S.vol * S.vol * mul));
+  if (NATIVE) { if (Q.list.length) NP.setVolume({ volume: v }).catch(() => {}); return; }
+  audio.volume = v;
+};
 function setVol(v) {
   S.vol = Math.max(0, Math.min(1, v)); savePrefs(); applyVol(); paintVol();
 }
@@ -756,12 +892,16 @@ function holdBtn(el, dir, tap) {
   const startSearch = () => {
     searching = true; el.classList.add('hold'); $('#app').classList.add('fast');
     SFX.click(); SFX.whirrStart(dir);
-    if (dir > 0 && !audio.paused) {
-      audio.preservesPitch = false; audio.mozPreservesPitch = false; audio.webkitPreservesPitch = false;
-      audio.playbackRate = 4; // adelantar: sonido agudo de cinta acelerada
+    if (dir > 0 && isPlaying()) {
+      if (NATIVE) NP.setSpeed({ speed: 4, pitch: 4 }).catch(() => {}); // sonido agudo de cinta acelerada
+      else {
+        audio.preservesPitch = false; audio.mozPreservesPitch = false; audio.webkitPreservesPitch = false;
+        audio.playbackRate = 4;
+      }
     } else {
       applyVol(0.55);
       iv = setInterval(() => {
+        if (NATIVE) { NP.seekBy({ ms: dir * 1600 }).catch(() => {}); return; }
         const d = audio.duration || 0;
         let t = audio.currentTime + dir * (dir < 0 ? 1.6 : 1.6);
         if (t < 0) t = 0;
@@ -772,7 +912,8 @@ function holdBtn(el, dir, tap) {
   };
   const endSearch = () => {
     clearInterval(iv); iv = null;
-    audio.playbackRate = 1; audio.preservesPitch = true; audio.mozPreservesPitch = true; audio.webkitPreservesPitch = true;
+    if (NATIVE) NP.setSpeed({ speed: 1, pitch: 1 }).catch(() => {});
+    else { audio.playbackRate = 1; audio.preservesPitch = true; audio.mozPreservesPitch = true; audio.webkitPreservesPitch = true; }
     applyVol(); SFX.whirrStop(); SFX.click();
     searching = false; el.classList.remove('hold'); $('#app').classList.remove('fast');
   };
@@ -793,7 +934,7 @@ holdBtn($('#bRew'), -1, goPrev);
 holdBtn($('#bFf'), 1, () => goNext(false));
 
 function updateMedia(t) {
-  if (!('mediaSession' in navigator) || !t) return;
+  if (NATIVE || !('mediaSession' in navigator) || !t) return;
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title, artist: t.tape || 'iDroid', album: 'iDroid',
@@ -801,7 +942,7 @@ function updateMedia(t) {
     });
   } catch {}
 }
-if ('mediaSession' in navigator) {
+if (!NATIVE && 'mediaSession' in navigator) {
   const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
   h('play', () => audio.play()); h('pause', () => audio.pause());
   h('previoustrack', goPrev); h('nexttrack', () => goNext(false));
@@ -812,11 +953,11 @@ if ('mediaSession' in navigator) {
 }
 let lastPos = 0;
 function paint() {
-  const d = audio.duration, c = audio.currentTime;
+  const d = durTime(), c = curTime();
   $('#pf').style.width = (isFinite(d) && d > 0 ? (c / d) * 100 : 0) + '%';
   $('#tm').textContent = fmt(c) + '/' + fmt(d);
   const now = Date.now();
-  if ('mediaSession' in navigator && now - lastPos > 1000 && isFinite(d) && d > 0) {
+  if (!NATIVE && 'mediaSession' in navigator && now - lastPos > 1000 && isFinite(d) && d > 0) {
     lastPos = now;
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: audio.playbackRate || 1 }); } catch {}
   }
@@ -825,7 +966,8 @@ const pb = $('#pb'); let sk = false;
 const seekEv = e => {
   const r = pb.getBoundingClientRect();
   const p = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-  if (isFinite(audio.duration)) audio.currentTime = p * audio.duration;
+  const d = durTime();
+  if (isFinite(d)) seekTo(p * d);
 };
 pb.addEventListener('pointerdown', e => { sk = true; pb.setPointerCapture(e.pointerId); seekEv(e); });
 pb.addEventListener('pointermove', e => { if (sk) seekEv(e); });
@@ -833,7 +975,7 @@ pb.addEventListener('pointermove', e => { if (sk) seekEv(e); });
 
 /* ================= render ================= */
 function syncUI() {
-  const playing = !audio.paused && !!audio.src;
+  const playing = isPlaying();
   $('#app').classList.toggle('playing', playing);
   $('#bPlay').innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
   $('#bPlay').querySelector('svg').style.cssText = 'width:26px;height:26px;fill:currentColor';
@@ -844,7 +986,7 @@ function syncUI() {
   const t = Q.list[Q.i];
   $('#np').textContent = t ? (playing ? '▶ ' : '❚❚ ') + t.title : '— SIN CASSETTE —';
   $('#bLike').classList.toggle('on', !!(t && S.likes[t.key]));
-  if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {} }
+  if (!NATIVE && 'mediaSession' in navigator) { try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {} }
   $('#ct').textContent = t ? t.title : '— SIN CASSETTE —';
   $('#cs').textContent = ((t && t.tape) || 'iDROID') + ' · SIDE A';
 }
@@ -857,7 +999,7 @@ function emptyHTML() {
 function renderList(scrollCur) {
   const el = $('#list'), keep = el.scrollTop;
   viewList = visList();
-  const cur = Q.list[Q.i], playing = !audio.paused && !!audio.src;
+  const cur = Q.list[Q.i], playing = isPlaying();
   let h = '';
   if (S.needPerm) h += '<button class="banner" data-act="reconnect">▸ RECONECTAR CARPETA iDROID (1 TOQUE)</button>';
   if (!tracks.length) { if (!S.needPerm) h += emptyHTML(); }
@@ -917,10 +1059,12 @@ function tapesMenu() {
 }
 function settingsMenu() {
   const items = [];
-  if (HAS_FS) items.push({ t: '▸ ELEGIR CARPETA iDROID', s: rootHandle ? 'conectada' : '', ac: 1, act: pickFolder });
-  if (rootHandle) items.push({ t: '↻ RESCANEAR CARPETA', ac: 1, act: () => S.needPerm ? reconnect() : rescan() });
-  items.push({ t: '▸ IMPORTAR CARPETA (copia a la app)', ac: 1, act: () => $('#fDir').click() });
-  items.push({ t: '▸ IMPORTAR ARCHIVOS (copia a la app)', ac: 1, act: () => $('#fFiles').click() });
+  if (HAS_FS) items.push({ t: NATIVE && nFolder ? '▸ CAMBIAR CARPETA iDROID' : '▸ ELEGIR CARPETA iDROID', s: (NATIVE ? nFolder : rootHandle) ? 'conectada' : '', ac: 1, act: pickFolder });
+  if (NATIVE ? nFolder : rootHandle) items.push({ t: '↻ RESCANEAR CARPETA', ac: 1, act: () => S.needPerm ? reconnect() : rescan() });
+  if (!NATIVE) {
+    items.push({ t: '▸ IMPORTAR CARPETA (copia a la app)', ac: 1, act: () => $('#fDir').click() });
+    items.push({ t: '▸ IMPORTAR ARCHIVOS (copia a la app)', ac: 1, act: () => $('#fFiles').click() });
+  }
   openOv('AJUSTES', items);
 }
 function setTape(id) { S.tape = id; S.q = ''; $('#q').value = ''; savePrefs(); render(); $('#list').scrollTop = 0; }
@@ -969,10 +1113,10 @@ $('#pPlay').onclick = togglePlay;
 $('#bStop').onclick = stopPlay;
 $('#pStop').onclick = stopPlay;
 $('#bLike').onclick = () => toggleLike(Q.list[Q.i]);
-$('#bShuf').onclick = () => { SFX.click(); S.shuffle = !S.shuffle; Q.bag = []; savePrefs(); syncUI(); prefetchNext(); toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no')); };
+$('#bShuf').onclick = () => { SFX.click(); S.shuffle = !S.shuffle; Q.bag = []; savePrefs(); syncUI(); if (NATIVE) nRequeue(); else prefetchNext(); toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no')); };
 $('#bLoop').onclick = () => {
   SFX.click(); S.loop = { off: 'all', all: 'one', one: 'off' }[S.loop]; savePrefs(); syncUI();
-  audio.loop = S.loop === 'one'; prefetchNext();
+  if (NATIVE) NP.setRepeat({ mode: S.loop }).catch(() => {}); else { audio.loop = S.loop === 'one'; prefetchNext(); }
   toast('Bucle: ' + { off: 'no', all: 'toda la lista', one: 'una canción' }[S.loop]);
 };
 $('#q').addEventListener('input', e => { S.q = e.target.value; $('#tapeName').textContent = S.q.trim() ? 'RESULTADOS' : tapeLabel(S.tape); renderList(); });
@@ -980,8 +1124,8 @@ $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-  else if (e.key === 'ArrowRight') { audio.currentTime += 10; }
-  else if (e.key === 'ArrowLeft') { audio.currentTime = Math.max(0, audio.currentTime - 10); }
+  else if (e.key === 'ArrowRight') { seekBy(10); }
+  else if (e.key === 'ArrowLeft') { seekBy(-10); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); setVol(S.vol + 0.03); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); setVol(S.vol - 0.03); }
   else if (e.key === 'n') goNext(false);
@@ -991,10 +1135,22 @@ function clock() { const d = new Date(); $('#clk').textContent = String(d.getHou
 setInterval(clock, 15000); clock();
 
 /* ================= inicio ================= */
-audio.loop = S.loop === 'one';
-try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {}
+if (NATIVE) {
+  document.body.classList.add('native');
+  try {
+    NP.addListener('state', onNativeState);
+    NP.addListener('error', e => toast('Error de audio: ' + ((e && e.message) || '')));
+  } catch {}
+  const poll = () => NP.getState().then(onNativeState).catch(() => {});
+  setInterval(() => { if (!document.hidden) poll(); }, 500);                 // posición y estado
+  setInterval(() => { if (!document.hidden && NS.playing) paint(); }, 250);  // barra de progreso fluida
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+} else {
+  audio.loop = S.loop === 'one';
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {}
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 applyVol(); loadImp(); rebuild(); initFs();
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>
