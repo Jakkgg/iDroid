@@ -190,6 +190,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .lp{font-size:19px;line-height:1.35;font-weight:600;color:var(--lt);padding:8px 2px}
 .lm{text-align:center;color:var(--deep);letter-spacing:2px;font-size:16px;font-weight:800;padding:20px 0}
 .pm{gap:8px}.pm button{padding:11px 2px}
+#pLike svg{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linejoin:round}
+#pLike.on svg{fill:var(--yl);stroke:var(--yl)}
+.tp button svg{width:22px;height:22px}
 </style>
 </head>
 <body>
@@ -224,10 +227,11 @@ button{font:inherit;color:inherit;cursor:pointer}
     </div>
 
     <div class="tp">
-      <button id="bRew" title="Rebobinar"><svg viewBox="0 0 24 24"><path d="M11 6v12L2 12zM22 6v12l-9-6z"/></svg></button>
+      <button id="bPrev" title="Canción anterior"><svg viewBox="0 0 24 24"><path d="M5 6h2.4v12H5zM20 6v12L9 12z"/></svg></button>
+      <button id="bRew" title="Rebobinar (mantené apretado)"><svg viewBox="0 0 24 24"><path d="M11 6v12L2 12zM22 6v12l-9-6z"/></svg></button>
       <button id="bPlay" title="Play / Pausa"></button>
-      <button id="bStop" title="Stop"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
-      <button id="bFf" title="Adelantar"><svg viewBox="0 0 24 24"><path d="M13 6v12l9-6zM2 6v12l9-6z"/></svg></button>
+      <button id="bFf" title="Adelantar (mantené apretado)"><svg viewBox="0 0 24 24"><path d="M13 6v12l9-6zM2 6v12l9-6z"/></svg></button>
+      <button id="bNext" title="Canción siguiente"><svg viewBox="0 0 24 24"><path d="M16.600 6H19v12h-2.400zM4 6v12l11-6z"/></svg></button>
       <button id="bLoop" title="Bucle"><svg class="st" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3"/></svg><small id="lp"></small></button>
       <button id="bShuf" title="Aleatorio"><svg class="st" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
     </div>
@@ -246,7 +250,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     </div>
 
     <div class="pm">
-      <button id="pStop" title="Stop" aria-label="Stop"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
+      <button id="pLike" title="Favorita" aria-label="Favorita"><svg viewBox="0 0 24 24"><path d="M12 21.350l-1.450-1.320C5.400 15.360 2 12.280 2 8.500 2 5.420 4.420 3 7.500 3c1.740 0 3.410.810 4.500 2.090C13.090 3.810 14.760 3 16.500 3 19.580 3 22 5.420 22 8.500c0 3.780-3.400 6.860-8.550 11.540L12 21.350z"/></svg></button>
       <button id="pPlay" title="Play / Pausa" aria-label="Play / Pausa"></button>
       <button id="pLyr" title="Letra" aria-label="Letra"><svg viewBox="0 0 24 24"><path d="M3 5h18v2H3zM3 9h12v2H3zM3 13h18v2H3zM3 17h9v2H3z"/></svg></button>
       <button id="pTapes" title="Cassettes" aria-label="Cassettes"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm1.5 2A.5.5 0 0 0 5 7.5v5a.5.5 0 0 0 .5.5h13a.5.5 0 0 0 .5-.5v-5a.5.5 0 0 0-.5-.5zM8 9.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zm8 0a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM7 15h10l1.2 2H5.8z"/></svg></button>
@@ -498,13 +502,18 @@ function seekBy(sec) {
 }
 
 /* ================= internet (nativo: sin CORS; navegador: fetch) ================= */
+let lastNetErr = '';
 async function httpText(url) {
-  if (NATIVE) {
-    const r = await NP.httpGet({ url });
-    if (r.status >= 400) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = r.body; throw e; }
-    return r.body;
+  if (NATIVE) { // primero por el plugin nativo; si falla (versión vieja del plugin, etc.) se prueba con fetch
+    let r = null;
+    try { r = await NP.httpGet({ url }); } catch (e) { lastNetErr = 'nativo: ' + ((e && e.message) || e); }
+    if (r) {
+      if (r.status >= 400) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = r.body; throw e; }
+      return r.body;
+    }
   }
-  const r = await fetch(url);
+  let r;
+  try { r = await fetch(url); } catch (e) { lastNetErr = (lastNetErr ? lastNetErr + ' / ' : '') + 'fetch: ' + ((e && e.message) || e); throw e; }
   const body = await r.text();
   if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = body; throw e; }
   return body;
@@ -606,41 +615,45 @@ function parseLrc(txt) {
   return lines.sort((a, b) => a.t - b.t);
 }
 const lnorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const cleanTxt = x => String(x || '').replace(/\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i, '').replace(/_/g, ' ').replace(/\s*[\(\[][^)\]]*[\)\]]/g, '').replace(/^\s*\d{1,3}\s*[-._)]\s*/, '')
+  .replace(/\s*[-–—]\s*(remaster(ed)?|live|mono|stereo|single|edit|version|bonus|deluxe|\d{4})\b.*$/i, '')
+  .replace(/\s+(feat|ft|featuring)\.?\s.*$/i, '').replace(/\b(official|lyrics?|video|audio|hd|hq|4k)\b/gi, '').replace(/\s+/g, ' ').trim();
 function guessMeta(t) {
   let title = t.title || t.fname || '', artist = t.artist || '';
-  const clean = x => x.replace(/\s*[\(\[][^)\]]*[\)\]]/g, '').replace(/^\s*\d{1,3}\s*[-._)]\s*/, '').replace(/\s+/g, ' ').trim();
   if (!artist) {
-    const parts = (t.fname || title).replace(/^\s*\d{1,3}\s*[-._)]\s*/, '').split(/\s+[-–—]\s+/);
+    const parts = (t.fname || title).replace(/_/g, ' ').replace(/^\s*\d{1,3}\s*[-._)]\s*/, '').split(/\s+[-–—]\s+/);
     if (parts.length >= 2) { artist = parts[0]; title = parts.slice(1).join(' - '); }
   }
-  return { artist: clean(artist), title: clean(title) };
+  return { artist: cleanTxt(artist), title: cleanTxt(title) };
 }
+const toks = s => lnorm(s).split(' ').filter(Boolean);
+const tsim = (a, b) => { const A = toks(a), B = toks(b); if (!A.length || !B.length) return 0; const S = new Set(B); return A.filter(x => S.has(x)).length / Math.max(A.length, B.length); };
 async function lrcFetch(t, dur) {
   const { artist, title } = guessMeta(t);
   if (!title) return null;
-  const pick = o => o && (o.syncedLyrics || o.plainLyrics) ? o : null;
+  dur = dur || t.dur || 0;
+  const hit = o => o && (o.syncedLyrics || o.plainLyrics) ? o : null;
   const fromObj = o => o.syncedLyrics ? { synced: true, lines: parseLrc(o.syncedLyrics) } : { synced: false, plain: o.plainLyrics };
-  if (artist) { // búsqueda exacta (con duración si se conoce)
-    try {
-      const q = 'get?artist_name=' + encodeURIComponent(artist) + '&track_name=' + encodeURIComponent(title) + (dur ? '&duration=' + Math.round(dur) : '');
-      const o = pick(JSON.parse(await httpText(LRC_API + q)));
-      if (o) return fromObj(o);
-    } catch (e) { if (e && !e.status) throw e; }
-  }
-  // búsqueda libre y elección del mejor resultado
-  const qs = encodeURIComponent((artist ? artist + ' ' : '') + title);
-  const arr = JSON.parse(await httpText(LRC_API + 'search?q=' + qs));
+  const call = async q => { try { return JSON.parse(await httpText(LRC_API + q)); } catch (e) { if (e && !e.status) throw e; return null; } };
   const nt = lnorm(title), na = lnorm(artist);
-  const ok = (arr || []).filter(o => {
-    if (!(o.syncedLyrics || o.plainLyrics)) return false;
-    const rt = lnorm(o.trackName);
-    if (!(rt.includes(nt) || nt.includes(rt))) return false;
-    if (na) { const ra = lnorm(o.artistName); if (!(ra.includes(na) || na.includes(ra))) return false; }
-    return true;
-  });
-  if (!ok.length) return null;
-  ok.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (dur ? Math.abs(a.duration - dur) - Math.abs(b.duration - dur) : 0));
-  return fromObj(ok[0]);
+  const titleOk = o => { const rt = lnorm(o.trackName); return rt === nt || (nt.length >= 5 && (rt.includes(nt) || nt.includes(rt))) || tsim(title, o.trackName) >= 0.6; };
+  const artOk = o => !na || tsim(artist, o.artistName) >= 0.5 || lnorm(o.artistName).includes(na) || na.includes(lnorm(o.artistName));
+  const durOk = o => !dur || !o.duration || Math.abs(o.duration - dur) <= 6;
+  const choose = arr => {
+    const c = (Array.isArray(arr) ? arr : []).filter(o => hit(o) && titleOk(o));
+    const rank = (a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (dur ? Math.abs(a.duration - dur) - Math.abs(b.duration - dur) : 0);
+    const good = c.filter(o => artOk(o) && durOk(o)).sort(rank);
+    if (good.length) return good[0];
+    const loose = c.filter(o => tsim(title, o.trackName) >= 0.9 && durOk(o)).sort(rank); // título casi idéntico aunque el artista no coincida
+    return loose[0] || null;
+  };
+  if (artist) { const o = hit(await call('get?artist_name=' + encodeURIComponent(artist) + '&track_name=' + encodeURIComponent(title) + (dur ? '&duration=' + Math.round(dur) : ''))); if (o) return fromObj(o); }
+  const queries = [];
+  if (artist) queries.push('search?track_name=' + encodeURIComponent(title) + '&artist_name=' + encodeURIComponent(artist));
+  queries.push('search?q=' + encodeURIComponent((artist ? artist + ' ' : '') + title));
+  queries.push('search?q=' + encodeURIComponent(title));
+  for (const q of queries) { const o = choose(await call(q)); if (o) return fromObj(o); }
+  return null;
 }
 const lrcMem = new Map();
 const lrcInflight = new Map();
@@ -657,7 +670,7 @@ async function getLyrics(t, dur, force) {
   const job = (async () => {
     let res;
     try { res = await lrcFetch(t, dur); }
-    catch (e) { return { err: 1 }; } // sin internet: no se guarda para reintentar luego
+    catch (e) { return { err: 1, msg: lastNetErr || String((e && e.message) || e) }; } // sin internet: no se guarda para reintentar luego
     const c = res && ((res.lines && res.lines.length) || res.plain) ? { ...res, at: Date.now() } : { none: 1, at: Date.now() };
     try { await idbPut('meta', k, c); } catch {}
     lrcMem.set(k, c); return c;
@@ -698,7 +711,7 @@ function lyricDraw(full) {
     else if (L.state === 'plain') b.innerHTML = `<div class="lp">${esc(L.data.plain).replace(/\n/g, '<br>')}</div>`;
     else if (L.state === 'load') b.innerHTML = '<div class="lm">BUSCANDO LETRA…</div>';
     else if (L.state === 'idle') b.innerHTML = '<div class="lm">REPRODUCÍ UNA CANCIÓN</div>';
-    else b.innerHTML = `<div class="lm">${L.state === 'err' ? 'SIN CONEXIÓN PARA BUSCAR LA LETRA' : 'SIN LETRA PARA ESTA CANCIÓN'}</div><button class="btn" id="lyR">↻ REINTENTAR</button>`;
+    else b.innerHTML = `<div class="lm">${L.state === 'err' ? 'NO SE PUDO BUSCAR LA LETRA' : 'SIN LETRA PARA ESTA CANCIÓN'}</div>${L.state === 'err' ? `<div class="lp" style="font-size:13px;opacity:.7;word-break:break-all">${esc((L.data && L.data.msg) || '')}</div>` : ''}<button class="btn" id="lyR">↻ REINTENTAR</button>`;
     L.idx = -2;
   }
   if (L.state === 'sync') {
@@ -876,7 +889,7 @@ $('#fDir').onchange = e => { importFiles([...e.target.files]); e.target.value = 
 const TC = LS.get('idroid2_titles', {}); // caché: key → { s: tamaño:fecha, t: título }
 let tcDirty = false;
 const saveTC = () => { if (tcDirty) { tcDirty = false; LS.set('idroid2_titles', TC); } };
-function applyCache(t) { const c = TC[t.key]; if (c && c.t) t.title = c.t; if (c && c.a) t.artist = c.a; }
+function applyCache(t) { const c = TC[t.key]; if (c && c.t) t.title = c.t; if (c && c.a) t.artist = c.a; if (c && c.d) t.dur = c.d; }
 
 const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -1234,7 +1247,7 @@ wheel.addEventListener('pointermove', e => {
 $('#vol').addEventListener('wheel', e => { e.preventDefault(); setVol(S.vol - Math.sign(e.deltaY) * 0.03); }, { passive: false });
 
 /* Rebobinar / adelantar como un Walkman: tap = pista anterior/siguiente, mantener = buscar con sonido */
-function holdBtn(el, dir, tap) {
+function holdBtn(el, dir, tap, delay = 380) {
   let timer = null, iv = null, searching = false, down = false;
   const startSearch = () => {
     searching = true; el.classList.add('hold'); $('#app').classList.add('fast');
@@ -1267,7 +1280,7 @@ function holdBtn(el, dir, tap) {
   el.addEventListener('pointerdown', e => {
     if (down) return; down = true;
     try { el.setPointerCapture(e.pointerId); } catch {}
-    SFX.unlock(); timer = setTimeout(startSearch, 380);
+    SFX.unlock(); timer = setTimeout(startSearch, delay);
   });
   const up = (cancel) => {
     if (!down) return; down = false; clearTimeout(timer);
@@ -1277,8 +1290,8 @@ function holdBtn(el, dir, tap) {
   el.addEventListener('pointercancel', () => up(true));
   el.addEventListener('contextmenu', e => e.preventDefault());
 }
-holdBtn($('#bRew'), -1, goPrev);
-holdBtn($('#bFf'), 1, () => goNext(false));
+holdBtn($('#bRew'), -1, () => seekBy(-10), 180);
+holdBtn($('#bFf'), 1, () => seekBy(10), 180);
 
 function updateMedia(t) {
   if (NATIVE || !('mediaSession' in navigator) || !t) return;
@@ -1334,6 +1347,7 @@ function syncUI() {
   const t = Q.list[Q.i];
   $('#np').textContent = t ? (playing ? '▶ ' : '❚❚ ') + t.title : '— SIN CASSETTE —';
   $('#bLike').classList.toggle('on', !!(t && S.likes[t.key]));
+  $('#pLike').classList.toggle('on', !!(t && S.likes[t.key]));
   if (!NATIVE && 'mediaSession' in navigator) { try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {} }
   $('#ct').textContent = t ? t.title : '— SIN CASSETTE —';
   $('#cs').textContent = ((t && t.tape) || 'iDROID') + ' · SIDE A';
@@ -1488,8 +1502,9 @@ $('#tape').onclick = tapesMenu;
 $('#pTapes').onclick = () => { SFX.click(); tapesMenu(); };
 $('#bPlay').onclick = togglePlay;
 $('#pPlay').onclick = togglePlay;
-$('#bStop').onclick = stopPlay;
-$('#pStop').onclick = stopPlay;
+$('#pLike').onclick = () => { SFX.click(); toggleLike(Q.list[Q.i]); };
+$('#bPrev').onclick = () => { SFX.click(); goPrev(); };
+$('#bNext').onclick = () => { SFX.click(); goNext(false); };
 $('#bLike').onclick = () => toggleLike(Q.list[Q.i]);
 $('#bShuf').onclick = () => { SFX.click(); S.shuffle = !S.shuffle; Q.bag = []; savePrefs(); syncUI(); if (NATIVE) nRequeue(); else prefetchNext(); toast('Aleatorio: ' + (S.shuffle ? 'sí' : 'no')); };
 $('#bLoop').onclick = () => {
