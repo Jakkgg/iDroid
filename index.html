@@ -178,6 +178,18 @@ button{font:inherit;color:inherit;cursor:pointer}
 .cas .cs{color:#1d4254}
 .cl{height:60%;padding:2px 6px}.cn{font-size:13.5px;line-height:1}.cc{font-size:9.5px;margin-top:1px}
 .tc.on .cb:before,.tc.on .cb:after{background:var(--ink)}
+#lyr{position:absolute;inset:0;z-index:12;background:var(--paper);display:flex;flex-direction:column;
+  padding:calc(14px + max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))) 14px calc(14px + max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)))}
+#lyr[hidden]{display:none}
+#lyr .ovt{font-size:24px}
+#lyX{background:var(--yl);border:3px solid var(--line);box-shadow:3px 3px 0 var(--sh);color:var(--ink);height:38px;min-width:42px;font-size:17px;font-weight:900;padding:0 8px}
+#lyB{flex:1;overflow-y:auto;border-top:3px solid var(--line);padding:42vh 4px;-webkit-overflow-scrolling:touch}
+.ll{font-size:27px;line-height:1.12;font-weight:800;text-transform:uppercase;color:var(--deep);opacity:.5;padding:9px 2px;transition:color .25s,opacity .25s,transform .25s;transform-origin:left center;cursor:pointer}
+.ll.past{opacity:.3}
+.ll.on{color:var(--yl);opacity:1;transform:scale(1.08)}
+.lp{font-size:19px;line-height:1.35;font-weight:600;color:var(--lt);padding:8px 2px}
+.lm{text-align:center;color:var(--deep);letter-spacing:2px;font-size:16px;font-weight:800;padding:20px 0}
+.pm{gap:8px}.pm button{padding:11px 2px}
 </style>
 </head>
 <body>
@@ -236,11 +248,13 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="pm">
       <button id="pStop" title="Stop" aria-label="Stop"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
       <button id="pPlay" title="Play / Pausa" aria-label="Play / Pausa"></button>
+      <button id="pLyr" title="Letra" aria-label="Letra"><svg viewBox="0 0 24 24"><path d="M3 5h18v2H3zM3 9h12v2H3zM3 13h18v2H3zM3 17h9v2H3z"/></svg></button>
       <button id="pTapes" title="Cassettes" aria-label="Cassettes"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm1.5 2A.5.5 0 0 0 5 7.5v5a.5.5 0 0 0 .5.5h13a.5.5 0 0 0 .5-.5v-5a.5.5 0 0 0-.5-.5zM8 9.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zm8 0a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM7 15h10l1.2 2H5.8z"/></svg></button>
     </div>
   </div>
 
   <div id="toast"></div>
+  <div id="lyr" hidden><div class="ovh"><div class="ovt" id="lyT">LETRA</div><button id="lyX">✕</button></div><div id="lyB"></div></div>
   <div id="tps" hidden><div class="ovh"><div class="ovt">CASSETTE TAPES</div><div style="display:flex;gap:8px"><button id="tpS" title="Ajustes">⚙</button><button id="tpX">✕</button></div></div><div id="tpg"></div><button class="tdel" id="tpD" hidden>✕ BORRAR CASSETTE ACTUAL</button></div>
   <div id="ov" hidden><div class="ovh"><div class="ovt" id="ovt"></div><button id="ovx">✕</button></div><div id="ovb"></div></div>
 </div>
@@ -375,7 +389,7 @@ function loadImp() {
   });
 }
 function rebuild() {
-  tracks = [...fsTracks, ...impTracks].sort((a, b) => nat(a.key, b.key));
+  tracks = [...fsTracks, ...cloudTracks, ...impTracks].sort((a, b) => nat(a.key, b.key));
   if (S.tape.startsWith('dir:') && !tracks.some(t => t.tape === S.tape.slice(4))) S.tape = 'all';
   if (S.tape.startsWith('pl:') && !S.pls[S.tape.slice(3)]) S.tape = 'all';
   render();
@@ -414,17 +428,17 @@ async function nInit() {
 }
 async function enrichNative() { // títulos desde las etiquetas, leídos por Android
   const run = ++enrichRun;
-  const todo = tracks.filter(t => { const c = TC[t.key]; return !(c && c.s === t.sig); });
+  const todo = tracks.filter(t => t.src === 'saf').filter(t => { const c = TC[t.key]; return !(c && c.s === t.sig && 'a' in c); });
   for (let i = 0; i < todo.length; i += 25) {
     if (run !== enrichRun) return;
     const batch = todo.slice(i, i + 25);
     try {
       const r = await NP.readTitles({ uris: batch.map(t => t.uri) });
-      const titles = (r && r.titles) || {};
+      const titles = (r && r.titles) || {}, arts = (r && r.artists) || {}, durs = (r && r.durs) || {};
       batch.forEach(t => {
-        const tag = String(titles[t.uri] || '').trim();
-        TC[t.key] = { s: t.sig, t: tag }; tcDirty = true;
-        t.title = tag || t.fname;
+        const tag = String(titles[t.uri] || '').trim(), art = String(arts[t.uri] || '').trim();
+        TC[t.key] = { s: t.sig, t: tag, a: art, d: durs[t.uri] || 0 }; tcDirty = true;
+        t.title = tag || t.fname; if (art) t.artist = art;
       });
     } catch {}
     saveTC(); render();
@@ -454,7 +468,7 @@ async function nStartQueue(list, i, opts = {}) {
   render(true);
   try {
     await NP.setQueue({
-      items: order.map(t => ({ id: t.key, uri: t.uri, title: t.title, artist: t.tape || 'iDroid' })),
+      items: order.map(t => ({ id: t.key, uri: t.uri, title: t.title, artist: t.artist || t.tape || 'iDroid' })),
       index: start, startMs: opts.startMs || 0, repeat: S.loop, play: opts.play !== false
     });
     applyVol();
@@ -481,6 +495,262 @@ function seekBy(sec) {
   if (NATIVE) { NP.seekBy({ ms: Math.round(sec * 1000) }).catch(() => {}); return; }
   if (!audio.src) return;
   audio.currentTime = Math.max(0, Math.min(audio.duration || 1e9, audio.currentTime + sec));
+}
+
+/* ================= internet (nativo: sin CORS; navegador: fetch) ================= */
+async function httpText(url) {
+  if (NATIVE) {
+    const r = await NP.httpGet({ url });
+    if (r.status >= 400) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = r.body; throw e; }
+    return r.body;
+  }
+  const r = await fetch(url);
+  const body = await r.text();
+  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = body; throw e; }
+  return body;
+}
+
+/* ================= nube: carpeta de Google Drive ================= */
+let cloud = LS.get('idroid2_cloud', null); // { id, key, name }
+let cloudTracks = [];
+const AUDIO_RX = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|weba)$/i;
+const drvUrl = id => 'https://www.googleapis.com/drive/v3/files/' + id + '?alt=media&key=' + cloud.key;
+function mkDrive(id, fname, tape, sig) {
+  const o = { key: 'dv/' + id, title: fname, fname, tape: tape || '', src: 'drive', uri: drvUrl(id), sig: sig || '', getFile: async () => null };
+  applyCache(o); return o;
+}
+function loadCloudIdx() {
+  if (!cloud) { cloudTracks = []; return; }
+  cloudTracks = LS.get('idroid2_cloudidx', []).map(m => mkDrive(m.id, m.f, m.p, m.s));
+}
+async function driveList() {
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const out = [];
+  const rootName = (JSON.parse(await httpText(API + '/' + cloud.id + '?fields=name&key=' + cloud.key)).name) || 'iDroid';
+  async function walk(id, tape, depth) {
+    let page = '';
+    const dirs = [];
+    do {
+      const q = encodeURIComponent("'" + id + "' in parents and trashed=false");
+      const fields = encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime)');
+      const j = JSON.parse(await httpText(API + '?q=' + q + '&fields=' + fields + '&pageSize=1000&key=' + cloud.key + (page ? '&pageToken=' + encodeURIComponent(page) : '')));
+      for (const f of j.files || []) {
+        if (!f.name || f.name.startsWith('.')) continue;
+        if (f.mimeType === 'application/vnd.google-apps.folder') dirs.push(f);
+        else if (AUDIO_RX.test(f.name) || (f.mimeType || '').startsWith('audio/')) {
+          out.push({ id: f.id, name: f.name.replace(/\.[^.]+$/, ''), tape, sig: (f.size || 0) + ':' + (f.modifiedTime || '') });
+        }
+      }
+      page = j.nextPageToken || '';
+    } while (page);
+    if (depth < 8) for (const d of dirs) await walk(d.id, depth === 0 ? d.name : tape, depth + 1); // primer nivel = cassette
+  }
+  await walk(cloud.id, '', 0);
+  if (out.length && out.every(t => !t.tape)) out.forEach(t => { t.tape = rootName; });
+  out.sort((a, b) => nat(a.tape + '/' + a.name, b.tape + '/' + b.name));
+  return out;
+}
+let cloudBusy = false;
+async function cloudRescan(silent) {
+  if (!cloud || cloudBusy) return;
+  cloudBusy = true;
+  try {
+    const list = await driveList();
+    LS.set('idroid2_cloudidx', list.map(t => ({ id: t.id, f: t.name, p: t.tape, s: t.sig })));
+    cloudTracks = list.map(t => mkDrive(t.id, t.name, t.tape, t.sig));
+    rebuild();
+    if (!silent) toast(list.length + ' canciones en la nube');
+  } catch (e) {
+    if (silent) return;
+    const st = e && e.status;
+    toast(st === 403 ? 'Google rechazó la clave: ¿activaste Drive API?' : st === 404 ? 'Carpeta no encontrada o no es pública' : st === 400 ? 'Clave de API inválida' : 'Sin conexión con la nube');
+  } finally { cloudBusy = false; }
+}
+function parseDriveId(s) {
+  s = String(s || '').trim();
+  const m = s.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(s) ? s : '';
+}
+async function connectCloud() {
+  const link = prompt('Pegá el enlace de tu carpeta de Google Drive (compartida con "cualquiera con el enlace"):', cloud ? 'https://drive.google.com/drive/folders/' + cloud.id : '');
+  if (link === null) return;
+  const id = parseDriveId(link);
+  if (!id) return toast('Ese enlace no parece de una carpeta de Drive');
+  const key = (prompt('Pegá tu clave de API de Google (Drive API):', cloud ? cloud.key : '') || '').trim();
+  if (!key) return;
+  const prev = cloud;
+  cloud = { id, key }; LS.set('idroid2_cloud', cloud);
+  toast('Conectando…');
+  cloudBusy = false;
+  try { await driveList(); } catch (e) { /* el mensaje lo da cloudRescan */ }
+  await cloudRescan();
+  if (!cloudTracks.length && prev === null) { /* se queda guardada igual: puede estar vacía todavía */ }
+}
+function disconnectCloud() {
+  if (!confirm('¿Desconectar la nube? (las canciones locales y las playlists no se tocan)')) return;
+  cloud = null; cloudTracks = []; LS.set('idroid2_cloud', null); LS.set('idroid2_cloudidx', []); rebuild(); toast('Nube desconectada');
+}
+function initCloud() { if (cloud && navigator.onLine !== false) cloudRescan(true); }
+
+/* ================= letras sincronizadas (LRCLIB, automáticas) ================= */
+const LRC_API = 'https://lrclib.net/api/';
+function parseLrc(txt) {
+  const lines = [];
+  for (const raw of String(txt || '').split(/\r?\n/)) {
+    const tags = [...raw.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+    if (!tags.length) continue;
+    const s = raw.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of tags) lines.push({ t: (+m[1]) * 60 + (+m[2]) + (m[3] ? +('0.' + m[3].padEnd(3, '0')) : 0), s });
+  }
+  return lines.sort((a, b) => a.t - b.t);
+}
+const lnorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+function guessMeta(t) {
+  let title = t.title || t.fname || '', artist = t.artist || '';
+  const clean = x => x.replace(/\s*[\(\[][^)\]]*[\)\]]/g, '').replace(/^\s*\d{1,3}\s*[-._)]\s*/, '').replace(/\s+/g, ' ').trim();
+  if (!artist) {
+    const parts = (t.fname || title).replace(/^\s*\d{1,3}\s*[-._)]\s*/, '').split(/\s+[-–—]\s+/);
+    if (parts.length >= 2) { artist = parts[0]; title = parts.slice(1).join(' - '); }
+  }
+  return { artist: clean(artist), title: clean(title) };
+}
+async function lrcFetch(t, dur) {
+  const { artist, title } = guessMeta(t);
+  if (!title) return null;
+  const pick = o => o && (o.syncedLyrics || o.plainLyrics) ? o : null;
+  const fromObj = o => o.syncedLyrics ? { synced: true, lines: parseLrc(o.syncedLyrics) } : { synced: false, plain: o.plainLyrics };
+  if (artist) { // búsqueda exacta (con duración si se conoce)
+    try {
+      const q = 'get?artist_name=' + encodeURIComponent(artist) + '&track_name=' + encodeURIComponent(title) + (dur ? '&duration=' + Math.round(dur) : '');
+      const o = pick(JSON.parse(await httpText(LRC_API + q)));
+      if (o) return fromObj(o);
+    } catch (e) { if (e && !e.status) throw e; }
+  }
+  // búsqueda libre y elección del mejor resultado
+  const qs = encodeURIComponent((artist ? artist + ' ' : '') + title);
+  const arr = JSON.parse(await httpText(LRC_API + 'search?q=' + qs));
+  const nt = lnorm(title), na = lnorm(artist);
+  const ok = (arr || []).filter(o => {
+    if (!(o.syncedLyrics || o.plainLyrics)) return false;
+    const rt = lnorm(o.trackName);
+    if (!(rt.includes(nt) || nt.includes(rt))) return false;
+    if (na) { const ra = lnorm(o.artistName); if (!(ra.includes(na) || na.includes(ra))) return false; }
+    return true;
+  });
+  if (!ok.length) return null;
+  ok.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || (dur ? Math.abs(a.duration - dur) - Math.abs(b.duration - dur) : 0));
+  return fromObj(ok[0]);
+}
+const lrcMem = new Map();
+const lrcInflight = new Map();
+async function getLyrics(t, dur, force) {
+  const k = 'lrc:' + t.key;
+  if (!force && lrcMem.has(k)) return lrcMem.get(k);
+  if (!force) {
+    try {
+      const c = await idbGet('meta', k);
+      if (c && (!c.none || Date.now() - c.at < 7 * 864e5)) { lrcMem.set(k, c); return c; }
+    } catch {}
+  }
+  if (lrcInflight.has(k)) return lrcInflight.get(k);
+  const job = (async () => {
+    let res;
+    try { res = await lrcFetch(t, dur); }
+    catch (e) { return { err: 1 }; } // sin internet: no se guarda para reintentar luego
+    const c = res && ((res.lines && res.lines.length) || res.plain) ? { ...res, at: Date.now() } : { none: 1, at: Date.now() };
+    try { await idbPut('meta', k, c); } catch {}
+    lrcMem.set(k, c); return c;
+  })();
+  lrcInflight.set(k, job);
+  try { return await job; } finally { lrcInflight.delete(k); }
+}
+/* estado de la letra de la canción que suena */
+const L = { key: '', data: null, state: 'idle', idx: -2, built: '' };
+function lyricsFor(t) {
+  L.key = t.key; L.data = null; L.state = 'load'; L.idx = -2; L.built = '';
+  const d = durTime();
+  getLyrics(t, isFinite(d) ? d : 0).then(c => {
+    if (L.key !== t.key) return;
+    L.data = c; L.state = c.err ? 'err' : (c.none ? 'none' : (c.synced ? 'sync' : 'plain'));
+    lyricDraw(true);
+    // deja lista la letra de la canción que sigue
+    const nx = Q.list[(Q.i + 1) % Math.max(1, Q.list.length)];
+    if (nx && nx.key !== t.key && Q.list.length > 1) setTimeout(() => getLyrics(nx, 0).catch(() => {}), 1500);
+  });
+  lyricDraw(true);
+}
+function lyricIdx(c) {
+  const ls = L.data && L.data.lines; if (!ls || !ls.length) return -1;
+  let lo = 0, hi = ls.length - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (ls[m].t <= c + 0.15) { r = m; lo = m + 1; } else hi = m - 1; }
+  return r;
+}
+let lyAuto = 0;
+const csDefault = () => { const t = Q.list[Q.i]; return ((t && t.tape) || 'iDROID') + ' · SIDE A'; };
+function lyricDraw(full) {
+  const open = !$('#lyr').hidden;
+  if (open && (full || L.built !== L.key + L.state)) {
+    const b = $('#lyB'); L.built = L.key + L.state;
+    const t = Q.list[Q.i];
+    $('#lyT').textContent = t ? t.title : 'LETRA';
+    if (L.state === 'sync') b.innerHTML = L.data.lines.map((l, i) => `<div class="ll" data-i="${i}">${esc(l.s) || '♪'}</div>`).join('');
+    else if (L.state === 'plain') b.innerHTML = `<div class="lp">${esc(L.data.plain).replace(/\n/g, '<br>')}</div>`;
+    else if (L.state === 'load') b.innerHTML = '<div class="lm">BUSCANDO LETRA…</div>';
+    else if (L.state === 'idle') b.innerHTML = '<div class="lm">REPRODUCÍ UNA CANCIÓN</div>';
+    else b.innerHTML = `<div class="lm">${L.state === 'err' ? 'SIN CONEXIÓN PARA BUSCAR LA LETRA' : 'SIN LETRA PARA ESTA CANCIÓN'}</div><button class="btn" id="lyR">↻ REINTENTAR</button>`;
+    L.idx = -2;
+  }
+  if (L.state === 'sync') {
+    const i = lyricIdx(curTime());
+    if (i !== L.idx) {
+      L.idx = i;
+      const line = i >= 0 ? L.data.lines[i].s : '';
+      const cs = $('#cs'), dv = csDefault(); if (cs.textContent !== (line || dv)) cs.textContent = line || dv;
+      if (open) {
+        const b = $('#lyB'), rows = b.children;
+        for (let k = 0; k < rows.length; k++) { const on = k === i; rows[k].classList.toggle('on', on); rows[k].classList.toggle('past', k < i); }
+        if (i >= 0 && Date.now() > lyAuto) {
+          const r = rows[i]; b.scrollTo({ top: r.offsetTop - b.clientHeight / 2 + r.clientHeight / 2, behavior: 'smooth' });
+        }
+      }
+    }
+  } else if (L.idx !== -1) { L.idx = -1; const cs = $('#cs'), dv = csDefault(); if (cs.textContent !== dv) cs.textContent = dv; }
+}
+function lyricTick() {
+  const t = Q.list[Q.i];
+  if (!t) { if (L.state !== 'idle') { L.key = ''; L.state = 'idle'; lyricDraw(true); } return; }
+  if (L.key !== t.key) lyricsFor(t);
+  else lyricDraw(false);
+}
+function openLyrics() { $('#lyr').hidden = false; SFX.click(); lyricTick(); lyricDraw(true); }
+$('#lyX').onclick = () => { $('#lyr').hidden = true; };
+$('#pLyr').onclick = openLyrics;
+$('#lyB').addEventListener('click', e => {
+  if (e.target.id === 'lyR') { const t = Q.list[Q.i]; if (t) { L.state = 'load'; lyricDraw(true); getLyrics(t, 0, true).then(c => { if (L.key === t.key) { L.data = c; L.state = c.err ? 'err' : (c.none ? 'none' : (c.synced ? 'sync' : 'plain')); lyricDraw(true); } }); } return; }
+  const r = e.target.closest('.ll'); if (r && L.data && L.data.lines) { const l = L.data.lines[+r.dataset.i]; if (l) { lyAuto = 0; seekTo(l.t); } }
+});
+['touchstart', 'wheel', 'pointerdown'].forEach(ev => $('#lyB').addEventListener(ev, () => { lyAuto = Date.now() + 3500; }, { passive: true }));
+let bulkRun = false;
+async function bulkLyrics() {
+  if (bulkRun) { bulkRun = false; return toast('Descarga de letras detenida'); }
+  if (navigator.onLine === false) return toast('Sin internet');
+  bulkRun = true;
+  const list = tracks.slice(); let done = 0, found = 0, skipped = 0;
+  toast('Bajando letras… (tocá de nuevo para detener)');
+  for (const t of list) {
+    if (!bulkRun) return;
+    let cached = false;
+    try { const c = await idbGet('meta', 'lrc:' + t.key); cached = !!(c && (!c.none || Date.now() - c.at < 7 * 864e5)); } catch {}
+    if (cached) { skipped++; continue; }
+    const c = await getLyrics(t, 0);
+    if (c.err) { bulkRun = false; return toast('Se cortó la conexión. Ya bajé ' + found + ' letras'); }
+    done++; if (c.synced || c.plain) found++;
+    if (done % 10 === 0) toast('Letras: ' + found + ' encontradas de ' + done + ' buscadas');
+    await new Promise(r => setTimeout(r, 400));
+  }
+  bulkRun = false;
+  toast('Listo: ' + found + ' letras nuevas (' + skipped + ' ya estaban)');
 }
 
 /* Canciones de la carpeta: se ubican por su ruta, así la lista se puede mostrar sin escanear. */
@@ -606,7 +876,7 @@ $('#fDir').onchange = e => { importFiles([...e.target.files]); e.target.value = 
 const TC = LS.get('idroid2_titles', {}); // caché: key → { s: tamaño:fecha, t: título }
 let tcDirty = false;
 const saveTC = () => { if (tcDirty) { tcDirty = false; LS.set('idroid2_titles', TC); } };
-function applyCache(t) { const c = TC[t.key]; if (c && c.t) t.title = c.t; }
+function applyCache(t) { const c = TC[t.key]; if (c && c.t) t.title = c.t; if (c && c.a) t.artist = c.a; }
 
 const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -889,7 +1159,8 @@ async function playAt(i) {
   Q.i = i;
   const tk = ++token;
   let url = null;
-  if (pre && pre.idx === i && pre.key === t.key) { url = pre.url; pre = null; } // listo: sin esperas
+  if (t.src === 'drive') url = t.uri; // la nube se reproduce directo por internet
+  else if (pre && pre.idx === i && pre.key === t.key) { url = pre.url; pre = null; } // listo: sin esperas
   else {
     let f;
     try {
@@ -1032,6 +1303,7 @@ function paint() {
   const d = durTime(), c = curTime();
   $('#pf').style.width = (isFinite(d) && d > 0 ? (c / d) * 100 : 0) + '%';
   $('#tm').textContent = fmt(c) + '/' + fmt(d);
+  lyricTick();
   const now = Date.now();
   if (!NATIVE && 'mediaSession' in navigator && now - lastPos > 1000 && isFinite(d) && d > 0) {
     lastPos = now;
@@ -1164,6 +1436,9 @@ function settingsMenu() {
   const items = [];
   if (HAS_FS) items.push({ t: NATIVE && nFolder ? '▸ CAMBIAR CARPETA iDROID' : '▸ ELEGIR CARPETA iDROID', s: (NATIVE ? nFolder : rootHandle) ? 'conectada' : '', ac: 1, act: pickFolder });
   if (NATIVE ? nFolder : rootHandle) items.push({ t: '↻ RESCANEAR CARPETA', ac: 1, act: () => S.needPerm ? reconnect() : rescan() });
+  items.push({ t: cloud ? '☁ CAMBIAR NUBE (GOOGLE DRIVE)' : '☁ CONECTAR NUBE (GOOGLE DRIVE)', s: cloud ? 'conectada' : '', ac: 1, act: connectCloud });
+  if (cloud) items.push({ t: '↻ ACTUALIZAR NUBE', ac: 1, act: () => cloudRescan() }, { t: '✕ DESCONECTAR NUBE', ac: 1, act: disconnectCloud });
+  items.push({ t: bulkRun ? '■ DETENER DESCARGA DE LETRAS' : '♪ BAJAR TODAS LAS LETRAS', ac: 1, act: bulkLyrics });
   if (!NATIVE) {
     items.push({ t: '▸ IMPORTAR CARPETA (copia a la app)', ac: 1, act: () => $('#fDir').click() });
     items.push({ t: '▸ IMPORTAR ARCHIVOS (copia a la app)', ac: 1, act: () => $('#fFiles').click() });
@@ -1253,7 +1528,7 @@ if (NATIVE) {
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {}
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-applyVol(); loadImp(); rebuild(); initFs();
+applyVol(); loadImp(); loadCloudIdx(); rebuild(); initFs(); initCloud();
 </script>
 </body>
 </html>

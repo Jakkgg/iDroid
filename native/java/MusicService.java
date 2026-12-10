@@ -6,6 +6,7 @@ import android.content.Intent;
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
@@ -21,7 +22,13 @@ public class MusicService extends MediaSessionService {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Arranque rápido: empieza a sonar con 0,4 s de audio cargado (por defecto espera 2,5 s)
+        // y sigue cargando por adelantado para pasar de canción sin cortes.
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30000, 120000, 400, 1500)
+                .build();
         player = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
                 .setAudioAttributes(
                         new AudioAttributes.Builder()
                                 .setUsage(C.USAGE_MEDIA)

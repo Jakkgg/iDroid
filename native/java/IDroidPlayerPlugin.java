@@ -40,9 +40,15 @@ import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
@@ -57,6 +63,10 @@ public class IDroidPlayerPlugin extends Plugin {
     private static final String PREFS = "idroid";
     private static final String KEY_TREE = "tree_uri";
 
+    // Hilos propios para trabajos lentos (leer etiquetas, listar carpetas, internet).
+    // Capacitor ejecuta todos los métodos del plugin en UN solo hilo: si ese hilo está leyendo
+    // 25 archivos, "reproducir" espera su turno y se nota como 2-4 s de silencio.
+    private final ExecutorService io = Executors.newFixedThreadPool(3);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Runnable> pending = new ArrayList<>();
     private MediaController controller;
@@ -441,7 +451,7 @@ public class IDroidPlayerPlugin extends Plugin {
             call.reject("Falta la carpeta");
             return;
         }
-        getBridge().execute(() -> {
+        io.execute(() -> {
             try {
                 Uri tree = Uri.parse(uriStr);
                 JSArray out = new JSArray();
@@ -467,8 +477,10 @@ public class IDroidPlayerPlugin extends Plugin {
             call.reject("Faltan archivos");
             return;
         }
-        getBridge().execute(() -> {
+        io.execute(() -> {
             JSObject titles = new JSObject();
+            JSObject artists = new JSObject();
+            JSObject durs = new JSObject();
             for (int i = 0; i < uris.length(); i++) {
                 String u;
                 try {
@@ -481,6 +493,11 @@ public class IDroidPlayerPlugin extends Plugin {
                     r.setDataSource(getContext(), Uri.parse(u));
                     String t = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
                     if (t != null && !t.trim().isEmpty()) titles.put(u, t.trim());
+                    String a = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                    if (a == null || a.trim().isEmpty()) a = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST);
+                    if (a != null && !a.trim().isEmpty()) artists.put(u, a.trim());
+                    String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    if (d != null) durs.put(u, Long.parseLong(d.trim()) / 1000L);
                 } catch (Exception ignored) {
                 } finally {
                     try {
@@ -491,7 +508,54 @@ public class IDroidPlayerPlugin extends Plugin {
             }
             JSObject res = new JSObject();
             res.put("titles", titles);
+            res.put("artists", artists);
+            res.put("durs", durs);
             call.resolve(res);
+        });
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Internet (Google Drive y letras): sin pasar por CORS del WebView    */
+    /* ------------------------------------------------------------------ */
+
+    @PluginMethod
+    public void httpGet(final PluginCall call) {
+        final String u = call.getString("url");
+        if (u == null || !u.startsWith("https://")) {
+            call.reject("URL inválida");
+            return;
+        }
+        io.execute(() -> {
+            HttpURLConnection con = null;
+            try {
+                con = (HttpURLConnection) new URL(u).openConnection();
+                con.setConnectTimeout(8000);
+                con.setReadTimeout(15000);
+                con.setRequestProperty("User-Agent", "iDroid/1.0 (reproductor personal)");
+                con.setRequestProperty("Accept", "application/json");
+                int code = con.getResponseCode();
+                InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream();
+                String body = "";
+                if (in != null) {
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bo.write(buf, 0, n);
+                        if (bo.size() > 4000000) break;
+                    }
+                    body = bo.toString("UTF-8");
+                    in.close();
+                }
+                JSObject res = new JSObject();
+                res.put("status", code);
+                res.put("body", body);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Sin conexión: " + e.getMessage());
+            } finally {
+                if (con != null) con.disconnect();
+            }
         });
     }
 }
